@@ -1,0 +1,27 @@
+From 195c1b01e4cfd745295c56e46c7630b9b5af134c Mon Sep 17 00:00:00 2001
+From: user <user@localhost.localdomain>
+Date: Fri, 11 Dec 2026 20:55:48 +0300
+Subject: [PATCH 22/30] XC: preload libxc-alsa-hdmi for the audio plugins (no
+ sound from IPAudioPro)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ tools/enigma2.sh.in | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/tools/enigma2.sh.in b/tools/enigma2.sh.in
+index 6f45ea4..5e2c64a 100755
+--- a/tools/enigma2.sh.in
++++ b/tools/enigma2.sh.in
+@@ -1343,6 +1343,8 @@ if [ -d /home/root ]; then
+ fi
+ 
+ LIBS=@libdir@/libopen.so.0.0.0
++# XC: the audio plugins (IPAudioPro, IPAudioPlus, UltraAudio) open ALSA device 0: libxc-alsa-hdmi sends them to the HDMI output of dreamaudiod
++[ -f /usr/lib/libxc-alsa-hdmi.so ] && LIBS="$LIBS /usr/lib/libxc-alsa-hdmi.so"
+ 
+ #check for dreambox specific passthrough helper lib
+ if [ -e @libdir@/libpassthrough.so ]; then
+-- 
+2.39.5
+

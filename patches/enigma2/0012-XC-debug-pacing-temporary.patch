@@ -1,0 +1,43 @@
+From 75b364e0a9689448193eba89a0cfd4e02d0c384b Mon Sep 17 00:00:00 2001
+From: user <user@localhost.localdomain>
+Date: Fri, 11 Dec 2026 15:48:31 +0300
+Subject: [PATCH 12/30] XC: debug pacing (temporary)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ lib/dvb/dvb.cpp | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/lib/dvb/dvb.cpp b/lib/dvb/dvb.cpp
+index 079b712..bb0c375 100644
+--- a/lib/dvb/dvb.cpp
++++ b/lib/dvb/dvb.cpp
+@@ -1252,6 +1252,7 @@ public:
+ 	void setTimebaseChange(int ratio) { m_timebase_change = ratio; } /* 16bit fixpoint, 0 for disable */
+ #ifdef GTX_DVB_AV
+ 	void enablePcrPacing() { m_pace_pcr = true; }
++	bool pcrPacing() const { return m_pace_pcr; }
+ #endif
+ protected:
+ 	int m_iframe_search, m_iframe_state, m_pid;
+@@ -1303,6 +1304,9 @@ void eDVBChannelFilePush::paceByPcr(const unsigned char *data, int len)
+ 		m_last_pcr = pcr;
+ 		found = true;
+ 	}
++	static int xc_n = 0;
++	if ((++xc_n % 50) == 1)
++		eDebug("[XCPACE] len %d found %d ahead %lld ms", len, found, (long long)((m_deadline_ns - now) / 1000000));
+ 	if (found && m_deadline_ns > now)
+ 	{
+ 		const timespec deadline = { (time_t)(m_deadline_ns / second), (long)(m_deadline_ns % second) };
+@@ -2353,6 +2357,7 @@ RESULT eDVBChannel::playSource(ePtr<iTsSource> &source, const char *streaminfo_f
+ 		struct stat st;
+ 		if (streaminfo_file && streaminfo_file[0] == '/' && ::stat(streaminfo_file, &st) == 0 && S_ISREG(st.st_mode))
+ 			m_pvr_thread->enablePcrPacing();
++		eDebug("[XCPACE] source %s: pacing %s", streaminfo_file ? streaminfo_file : "-", m_pvr_thread->pcrPacing() ? "on" : "off");
+ 	}
+ 	/* XC: the memory DVR has no read-ready commit event on a write-only fd */
+ 	m_pvr_thread->enablePVRCommit(0);
+-- 
+2.39.5
+

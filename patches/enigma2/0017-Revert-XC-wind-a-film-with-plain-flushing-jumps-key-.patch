@@ -1,0 +1,30 @@
+From bace9af66f4dce730d3b14d54861ce2312c6d835 Mon Sep 17 00:00:00 2001
+From: user <user@localhost.localdomain>
+Date: Fri, 11 Dec 2026 16:57:57 +0300
+Subject: [PATCH 17/30] Revert "XC: wind a film with plain flushing jumps (key
+ unit jumps failed after the first)"
+
+This reverts commit c12cd7cd4fdaa0f9b0175a2b7a6576bd2f21ec8d.
+---
+ lib/service/servicemp3.cpp | 5 -----
+ 1 file changed, 5 deletions(-)
+
+diff --git a/lib/service/servicemp3.cpp b/lib/service/servicemp3.cpp
+index 64488ad..1a436b8 100644
+--- a/lib/service/servicemp3.cpp
++++ b/lib/service/servicemp3.cpp
+@@ -1882,11 +1882,6 @@ void eServiceMP3::trickTick()
+ 	}
+ 	gint64 ns = nsDinPts(m_trick_target);
+ 	if (ns < 0) { trickStop(); return; }
+-#ifdef GTX_DVB_AV
+-	/* XC: a key unit jump (KEY_UNIT|SNAP_*) fails on this pipeline after the first one and leaves the film stopped;
+-	   the plain jump of the number keys goes through every time */
+-	fel = GST_SEEK_FLAG_FLUSH;
+-#endif
+ 	std::lock_guard<std::mutex> l(m_fir->lacat);
+ 	if (m_fir->salturi_oprite.load() || m_fir->opreste)
+ 		return;
+-- 
+2.39.5
+

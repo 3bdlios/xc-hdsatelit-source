@@ -1,0 +1,35 @@
+From 419e8dd8af1728c7dca9ce576804309f3e8473a3 Mon Sep 17 00:00:00 2001
+From: user <user@localhost.localdomain>
+Date: Fri, 11 Dec 2026 15:23:44 +0300
+Subject: [PATCH 10/30] XC: add the recording PIDs before the read thread
+ starts (timeshift start took ~26 s)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ lib/dvb/demux.cpp | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/lib/dvb/demux.cpp b/lib/dvb/demux.cpp
+index d9cf0e1..2c59a93 100644
+--- a/lib/dvb/demux.cpp
++++ b/lib/dvb/demux.cpp
+@@ -1284,7 +1284,15 @@ RESULT eDVBTSRecorder::start()
+ #endif
+ 	if (m_target_filename != "")
+ 		m_thread->startSaveMetaInformation(m_target_filename);
+-	
++
++#ifdef GTX_DVB_AV
++	/* XC: a blocking read of the demux keeps the filter lock until the whole request is filled. With only the
++	   first PID (the PAT) in the filter that takes ~26 s, and every DMX_ADD_PID waits for it: add the PIDs first. */
++	while (i != m_pids.end()) {
++		startPID(i->first);
++		++i;
++	}
++#endif
+ 	m_thread->start(m_source_fd, m_target_fd);
+ 	m_running = 1;
+ 
+-- 
+2.39.5
+

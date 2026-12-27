@@ -1,0 +1,49 @@
+From 56a3a9541930f09625fe1a48a9989c847d8b8691 Mon Sep 17 00:00:00 2001
+From: user <user@localhost.localdomain>
+Date: Sat, 12 Dec 2026 02:14:10 +0300
+Subject: [PATCH 25/30] XC: comments without the name of another image
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ lib/dvb/videoswdemux.cpp | 4 ++--
+ lib/dvb/videoswdemux.h   | 2 +-
+ 2 files changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/lib/dvb/videoswdemux.cpp b/lib/dvb/videoswdemux.cpp
+index b1121d7..ea18fc3 100644
+--- a/lib/dvb/videoswdemux.cpp
++++ b/lib/dvb/videoswdemux.cpp
+@@ -138,7 +138,7 @@ int eDVBVideoSwDemux::start(int pid, Codec codec, int pcr_pid)
+ 	flt.pid = pid;
+ 	flt.input = DMX_IN_FRONTEND;
+ 	flt.output = DMX_OUT_TSDEMUX_TAP;
+-	/* typed tap: the descrambler of this decoder applies (as DreamOS) */
++	/* typed tap: the descrambler of this decoder applies (as on the Dreambox) */
+ 	flt.pes_type = (dmx_pes_type_t)m_pes_type;
+ 	flt.flags = DMX_IMMEDIATE_START;
+ 	if (::ioctl(m_fd_demux, DMX_SET_PES_FILTER, &flt) < 0)
+@@ -179,7 +179,7 @@ int eDVBVideoSwDemux::start(int pid, Codec codec, int pcr_pid)
+ 	}
+ 	if (!m_native_frame)
+ #endif
+-	/* memory input after VIDEO_PLAY (as DreamOS) */
++	/* memory input after VIDEO_PLAY (as on the Dreambox) */
+ 	if (::ioctl(m_fd_video, VIDEO_SELECT_SOURCE, VIDEO_SOURCE_MEMORY) < 0)
+ 		eDebug("[eDVBVideoSwDemux] VIDEO_SELECT_SOURCE failed: %m");
+ 	m_stop = false;
+diff --git a/lib/dvb/videoswdemux.h b/lib/dvb/videoswdemux.h
+index 2f821a4..e2f87a1 100644
+--- a/lib/dvb/videoswdemux.h
++++ b/lib/dvb/videoswdemux.h
+@@ -12,7 +12,7 @@
+ 
+ /*
+  * DreamOne/DreamTwo: the hardware demux only feeds the first video decoder.
+- * Further decoders take memory input (as DreamOS): the video PID is tapped
++ * Further decoders take memory input (as on the Dreambox): the video PID is tapped
+  * as TS from the service demux and every PES payload is handed to the
+  * decoder with its PTS. Soft descrambled services work as well.
+  */
+-- 
+2.39.5
+

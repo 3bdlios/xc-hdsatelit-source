@@ -1,0 +1,99 @@
+From f9829f1398d39b5eb1847963ff7362f46a8d95d1 Mon Sep 17 00:00:00 2001
+From: user <user@localhost.localdomain>
+Date: Sat, 12 Dec 2026 02:54:39 +0300
+Subject: [PATCH 28/30] XC: the XC entries in menu.xml (Restart in another
+ image, XC boot options, XC Image Installer) on the XC boot drive; the HD
+ Satelit multiboot list stays hidden there (it asked for the kernel of the
+ slot)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ data/menu.xml                               | 21 +++++++++++++++++++++
+ lib/python/Components/HdsPornireMultipla.py |  5 +++++
+ lib/python/Components/SystemInfo.py         |  2 ++
+ 3 files changed, 28 insertions(+)
+
+diff --git a/data/menu.xml b/data/menu.xml
+index 6a2202b..581a258 100755
+--- a/data/menu.xml
++++ b/data/menu.xml
+@@ -638,6 +638,13 @@ deschide(self.session, "afisaj")
+ 		<!-- Categoria 8: Software & Pachete -->
+ 		<menu key="software_menu" weight="80" level="0" text="Software &amp; Firmware" entryID="software_selection" description="Găsești actualizările și copiile de siguranță ale imaginii și setărilor." pictograma="programe">
+ 			<id val="software_menu" />
++			<!-- XC (XCONN X-CYBER): install, start and delete the images of the XC slots -->
++			<item level="0" text="Multiboot (XC Image Installer)" entryID="xc_image_installer" description="Install another image on a free slot of the XC drive, start or delete a slot, copy your settings." pictograma="memoria-interna" weight="45" requires="XCBootDrive">
++				<code>
++from Plugins.Extensions.XCImageInstaller.plugin import XCImageInstaller
++self.session.open(XCImageInstaller)
++				</code>
++			</item>
+ 			<!-- actualizarile prin pachete de pe stb.hdsatelit.com (Components/HdsActualizari.py,
+ 			     Screens/HdsActualizari.py): cauta, arata ce se schimba si "Ce e nou",
+ 			     instaleaza la cerere si reporneste interfata pe calea sigura; cand actualizarea cere nucleu, drivere,
+@@ -737,6 +744,13 @@ deschide(self.session, "afisaj")
+ 		<!-- Categoria 10: Sistem & Dispozitive -->
+ 		<menu key="system_menu" weight="100" level="0" text="System &amp; Devices" entryID="system_selection" description="Găsești reglajele receptorului, ale comenzilor și ale dispozitivelor conectate." pictograma="sistem">
+ 			<id val="system_menu" />
++			<!-- XC (XCONN X-CYBER): the XC boot menu at startup and the start from the XC drive first -->
++			<item level="0" text="XC boot options" entryID="xc_bootmenu" description="The XC boot menu at every start, and starting from the XC drive first." pictograma="memoria-interna" weight="50" requires="XCBootDrive">
++				<code>
++from Plugins.SystemPlugins.XCBootMenu.plugin import Options
++Options(self.session)
++				</code>
++			</item>
+ 			<item level="0" text="Partea a doua pe stick" entryID="hds_partea_doua" description="Pui pe un stick limbile și completările care nu încap în memoria receptorului." pictograma="stick" weight="11" web="/part-two" requires="HdsParteaDoua" stare="netestat">
+ 				<screen module="HdsParteaDoua" screen="HdsParteaDoua" />
+ 			</item>
+@@ -961,6 +975,13 @@ self.session.openWithCallback(msgClosed, FactoryReset)
+ 	     gaseste meniul dupa key="shutdown", nu dupa loc (Components/HdsTasteRapide.py). -->
+ 	<menu key="shutdown" text="Power &amp; Restart" entryID="standby_restart_list" description="Alegi standby, oprirea completă sau repornirea receptorului." pictograma="pornire" web="/power" weight="90">
+ 		<id val="shutdown" />
++		<!-- XC (XCONN X-CYBER): the slots of the XC boot drive (STARTUP_N, the XC boot menu) and Android -->
++		<item text="Restart in another image" entryID="xc_restart_image" description="Choose another image or Android on the XC drive and restart the receiver with it." pictograma="memoria-interna" weight="50" requires="XCBootDrive">
++			<code>
++from Plugins.SystemPlugins.XCBootMenu.plugin import RestartImage
++RestartImage(self.session)
++			</code>
++		</item>
+ 		<item text="Standby și televizorul" entryID="hds_standby_tv_rapid" requires="HdsStandbyTvScurt" description="Setările HDMI și CEC pentru oprirea televizorului împreună cu receptorul." pictograma="standby-tv" web="/settings?id=hds_standby_tv" weight="5">
+ 			<setup id="hds_standby_tv" />
+ 		</item>
+diff --git a/lib/python/Components/HdsPornireMultipla.py b/lib/python/Components/HdsPornireMultipla.py
+index 90d5062..ea1a65a 100644
+--- a/lib/python/Components/HdsPornireMultipla.py
++++ b/lib/python/Components/HdsPornireMultipla.py
+@@ -1,5 +1,6 @@
+ # -*- coding: utf-8 -*-
+ # Copyright (C) 2026 moneasoftware.com (Monea Eduard) & hdsatelit.com (HD Satelit)
++# Modified for the XCONN X-CYBER (XC drivers, Amlogic S905X3), December 2026
+ # SPDX-License-Identifier: GPL-2.0-only
+ #
+ # HdsPornireMultipla.py: Porneste alte imagini (Meniu > Standby si repornire), fara ecran. Il folosesc ecranul de pe
+@@ -339,6 +340,10 @@ def linieComanda(radacina=None):
+ def disponibil(radacina=None):
+ 	"""Capacitatea receptorului: bootoptions sau pornire kexec deja instalata.
+ 	Nu instaleaza si nu initializeaza pornirea multipla."""
++	# XC (XCONN X-CYBER): the XC boot drive (STARTUP_N slots, one kernel for all) is started by the XC boot menu, which this
++	# list does not know (it asks for the kernel of the slot); the XC entry of Power & Restart starts the slots
++	if os.path.isfile(_cale(radacina, "run/xc-boot/xc/raw-kernel-v1")):
++		return False
+ 	if _dual(radacina):
+ 		return True
+ 	dev, _m = dispozitivPartitie(parametri(linieComanda(radacina)).get("blkdevparts", ""), "bootoptions")
+diff --git a/lib/python/Components/SystemInfo.py b/lib/python/Components/SystemInfo.py
+index 9af8d2d..8c978a9 100644
+--- a/lib/python/Components/SystemInfo.py
++++ b/lib/python/Components/SystemInfo.py
+@@ -186,6 +186,8 @@ except Exception as _e:
+ 	print("[SystemInfo] HdsMultiboot: %s" % type(_e).__name__)
+ 	SystemInfo["HdsMultiboot"] = False
+ 	SystemInfo["HdsMultibootEroare"] = type(_e).__name__
++# XC: the XC boot drive (its entries in menu.xml: Power & Restart, System, Software)
++SystemInfo["XCBootDrive"] = os.path.isfile("/run/xc-boot/xc/raw-kernel-v1")
+ # ZGEMMA H8.2H Plus / H8.2H SE: imaginile de pe stick (Components/HdsPornireStick.py, MB1 27.11.2026): intrarea Imagini pe
+ # stick din meniul Putere si cardul "stick" din /power. Separat de HdsMultiboot: acela deschide si drumurile de
+ # scriere ale actualizarii (HdsSoftwareUpdate), care pe NAND ar scrie memoria interna.
+-- 
+2.39.5
+

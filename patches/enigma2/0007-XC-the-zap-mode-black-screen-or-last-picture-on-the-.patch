@@ -1,0 +1,39 @@
+From a3bf42983f1250a263b9311db8ed2d17da49ed1b Mon Sep 17 00:00:00 2001
+From: XC <3bdlios@gmail.com>
+Date: Fri, 11 Dec 2026 14:37:59 +0300
+Subject: [PATCH 07/30] XC: the zap mode (black screen or last picture) on the
+ Amlogic video layer
+
+The zap mode setting ran as a simulation on the XC X-CYBER; it now goes to
+/sys/class/video/blackout_policy (mute: black screen, hold: last picture).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ lib/python/Components/VideoOutput.py | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/lib/python/Components/VideoOutput.py b/lib/python/Components/VideoOutput.py
+index fe80112..c7c4367 100644
+--- a/lib/python/Components/VideoOutput.py
++++ b/lib/python/Components/VideoOutput.py
+@@ -88,6 +88,7 @@ DEFAULT_MODES =("1080p50", "1080i50", "720p50", "1080p", "1080i", "720p", "576p"
+ # XC X-CYBER (Amlogic): no /proc/stb/video/videomode; the HDMI mode goes to /sys/class/display/mode through the XC tool,
+ # with the Amlogic names: "1080p50" -> "1080p50hz", a mode without a rate (60 Hz) -> "1080p60hz"
+ XC_HDMIMODE = "/usr/sbin/xc-hdmimode"
++XC_BLACKOUT = "/sys/class/video/blackout_policy"
+ 
+ 
+ def xcModeName(mode):
+@@ -846,6 +847,9 @@ class VideoOutput:
+ 				if name in ("videomode", "videomode_50hz"):
+ 					return xcSetMode(value)
+ 				return True
++			if name in ZAP_FILES and os.path.exists(XC_BLACKOUT):
++				# XC: the Amlogic video layer keeps (0) or blanks (1) the last picture on a channel change
++				return writeText(XC_BLACKOUT, "1" if value.startswith("mute") else "0")
+ 			print("[VideoOutput] simulation: %s would be set to %s" % (name, value))
+ 			return True
+ 		return writeText(self.root + name, value)
+-- 
+2.39.5
+

@@ -1,0 +1,66 @@
+From a3b58cb9663d1c95d30847009f904ed3f0b66e8f Mon Sep 17 00:00:00 2001
+From: user <user@localhost.localdomain>
+Date: Fri, 11 Dec 2026 20:32:36 +0300
+Subject: [PATCH 21/30] XC: the model guard reads the slot, kernel, partitions,
+ label, board and model of the XCONN X-CYBER
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ tools/enigma2.sh.in | 23 +++++++++++++++++++++--
+ 1 file changed, 21 insertions(+), 2 deletions(-)
+
+diff --git a/tools/enigma2.sh.in b/tools/enigma2.sh.in
+index bb7c86a..6f45ea4 100755
+--- a/tools/enigma2.sh.in
++++ b/tools/enigma2.sh.in
+@@ -164,6 +164,23 @@ if [ -f "$HDS_PAZA_REGULI" ]; then
+ 		hds_mi=$({ for hds_f in bolt/board model compatible; do head -c 128 "$hds_p/proc/device-tree/$hds_f"; echo; done
+ 			for hds_f in model gbmodel vumodel; do head -c 64 "$hds_p/proc/stb/info/$hds_f"; echo; done
+ 			head -c 4096 "$hds_p/proc/stb/info/boxtype"; } 2>/dev/null | tr -c 'A-Za-z0-9' ' ')
++		# XC: the XCONN X-CYBER starts from a USB drive: the system as root=UUID= and the kernel on kernel_part= of the
++		# rules (no kernel= on the command line); no deviceinfo partition: the label is the model of the device tree,
++		# the board the device given by the device tree (compatible). Shown only, none of them decides the start.
++		if [ "$(sed -n 's/^machine=//p' "$HDS_PAZA_REGULI" 2>/dev/null | head -n 1)" = xcyber ]; then
++			case $hds_root in UUID=*)
++				hds_d=$(readlink -f "$hds_p/dev/disk/by-uuid/${hds_root#UUID=}" 2>/dev/null)
++				case $hds_d in /dev/sd[a-z][0-9]*|/dev/mmcblk[0-9]*p[0-9]*) hds_root=$hds_d ;; esac ;;
++			esac
++			[ -n "$hds_kernel" ] || hds_kernel=/dev/$(sed -n 's/^kernel_part=//p' "$HDS_PAZA_REGULI" 2>/dev/null | head -n 1 | tr -cd 'A-Za-z0-9')
++			[ -n "$hds_et" ] || hds_et=$(head -c 64 "$hds_p/proc/device-tree/model" 2>/dev/null | tr -d '\000' | tr -cd 'A-Za-z0-9 -' | sed 's/ *$//')
++			# the partitions of the drive the system runs from, as "size(name)" in KiB
++			case $hds_root in /dev/sd[a-z][0-9]*)
++				hds_dsk=${hds_root#/dev/}; hds_dsk=${hds_dsk%%[0-9]*}
++				[ -n "$hds_parti" ] || hds_parti=$(awk -v d="$hds_dsk" '$4 ~ "^" d "[0-9]+$" { printf "%s%dK(%s)", (c++ ? "," : ""), $3, $4 }' "$hds_p/proc/partitions" 2>/dev/null | cut -c1-600) ;;
++			esac
++			[ -n "$hds_hw" ] || hds_hw=$(head -c 64 "$hds_p/proc/device-tree/compatible" 2>/dev/null | tr '\000' '\n' | head -n 1 | sed 's/^[^,]*,//' | tr -cd 'A-Za-z0-9_.-')
++		fi
+ 		awk -v cip="$hds_cip" -v bt="$hds_bt" -v parti="$hds_parti" -v hw="$hds_hw" -v et="$hds_et" -v kpo="$hds_kpo" -v rsd="$hds_rsd" \
+ 			-v nand="$hds_nand" -v cs="$hds_cs" -v vm="$hds_vm" -v mo="$hds_mo" -v brp="$hds_rp" -v bkp="$hds_kp" \
+ 			-v slotroot="$hds_root" -v slotkernel="$hds_kernel" -v slotsub="$hds_sub" -v cl="$hds_cl" -v dt="$hds_dt" \
+@@ -278,12 +295,12 @@ if [ -f "$HDS_PAZA_REGULI" ]; then
+ 				if (fam) {
+ 					# the box type: boxtype, else vumodel (Vu+), else model (Dreambox: the only node its drivers give), the
+ 					# last one only on eMMC: on NAND boards (Zgemma H9) model is not proof of the box type
+-					cip = cs; if (bt == "") bt = vm; if (bt == "" && !nand) bt = mo; et = ""
++					cip = cs; if (bt == "") bt = vm; if (bt == "" && !nand) bt = mo; if (R["machine"] != "xcyber") et = ""
+ 					# Native Dream node before compatibility helpers (vumodel=ultimo).
+ 					if (R["machinebuild"] ~ /^dm/ && mo != "" && (bt == "" || bt == "ultimo" || bt ~ /^dm/)) bt = mo
+ 					# on eMMC the place comes from /proc/cmdline; on NAND (Vu+ Solo SE) from the /proc/mtd list above
+ 					if (!nand) {
+-						rp = brp; kp = bkp; parti = ""
++						rp = brp; kp = bkp; if (R["machine"] != "xcyber") parti = ""
+ 						if (kp == "" && (R["kernel_part"] in S)) kp = R["kernel_part"]
+ 					}
+ 				}
+@@ -302,6 +319,8 @@ if [ -f "$HDS_PAZA_REGULI" ]; then
+ 				if ("model_id" in R && (R["model_id"] !~ /^[a-z0-9]+$/ ||
+ 					index(" gbx34k gbquad4k gbue4k gbquad4kpro duo4kse duo4k duo4klite uno4kse solo4k h8 h8se ", " " R["model_id"] " ") == 0)) bune = 0
+ 				ids = modele(mi)
++				# XC: the board model of the driver (no known board name in the device tree)
++				if (ids == "" && R["machine"] == "xcyber" && mo != "") ids = mo
+ 				ne = (fam && R["partitions"] == "-") ? 0 : split(R["partitions"], E, ",")
+ 				for (j = 1; j <= ne; j++) {
+ 					c = index(E[j], ":")
+-- 
+2.39.5
+

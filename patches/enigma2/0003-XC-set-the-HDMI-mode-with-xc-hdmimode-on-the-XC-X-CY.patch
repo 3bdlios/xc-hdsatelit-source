@@ -1,0 +1,66 @@
+From 234f88ad088224e9f8b6dcbf77e2fcc9ffeb3ea2 Mon Sep 17 00:00:00 2001
+From: XC <3bdlios@gmail.com>
+Date: Fri, 11 Dec 2026 13:44:31 +0300
+Subject: [PATCH 03/30] XC: set the HDMI mode with xc-hdmimode on the XC
+ X-CYBER
+
+The XC X-CYBER has no /proc/stb/video/videomode, so the video settings ran as a
+simulation and the HDMI output stayed on the first 1080p mode of the TV list
+(1080p 120 Hz, a blink when a 4K channel started). The simulated 50 Hz mode now
+goes to /sys/class/display/mode through /usr/sbin/xc-hdmimode.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ lib/python/Components/VideoOutput.py | 29 ++++++++++++++++++++++++++++
+ 1 file changed, 29 insertions(+)
+
+diff --git a/lib/python/Components/VideoOutput.py b/lib/python/Components/VideoOutput.py
+index 3b133c2..fe80112 100644
+--- a/lib/python/Components/VideoOutput.py
++++ b/lib/python/Components/VideoOutput.py
+@@ -85,6 +85,30 @@ TV_MIN_MODES = 2
+ # when nothing is saved: the first of these that the TV accepts (videomode_preferred) and the driver offers
+ DEFAULT_MODES =("1080p50", "1080i50", "720p50", "1080p", "1080i", "720p", "576p", "576i", "pal")
+ # used only when the driver files are missing (emulator on a PC)
++# XC X-CYBER (Amlogic): no /proc/stb/video/videomode; the HDMI mode goes to /sys/class/display/mode through the XC tool,
++# with the Amlogic names: "1080p50" -> "1080p50hz", a mode without a rate (60 Hz) -> "1080p60hz"
++XC_HDMIMODE = "/usr/sbin/xc-hdmimode"
++
++
++def xcModeName(mode):
++	if mode[-1:] in ("p", "i"):
++		return mode + "60hz"
++	return mode + "hz"
++
++
++def xcSetMode(mode):
++	import subprocess
++	amlogic = xcModeName(mode)
++	try:
++		subprocess.run([XC_HDMIMODE, amlogic], timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
++		ok = readText_direct("/sys/class/display/mode") == amlogic
++	except Exception as err:
++		print("[VideoOutput] %s %s: %s" % (XC_HDMIMODE, amlogic, err))
++		ok = False
++	print("[VideoOutput] XC: HDMI mode %s %s" % (amlogic, "set" if ok else "not set"))
++	return ok
++
++
+ SIMULATED_MODES = ["720p50", "720p", "1080i50", "1080i", "1080p50", "1080p", "1080p24", "1080p25", "1080p30", "2160p50",
+ 	"2160p", "2160p24"]
+ # the order of the mode lists: by resolution from the top, and in each resolution 50 Hz, 60 Hz, then 24, 25, 30 Hz;
+@@ -817,6 +841,11 @@ class VideoOutput:
+ 
+ 	def write(self, name, value):
+ 		if self.simulation:
++			if os.path.exists(XC_HDMIMODE) and name in ("videomode", "videomode_50hz", "videomode_60hz", "videomode_24hz"):
++				# the simulated rate files: the 50 Hz one (or videomode) sets the HDMI mode, the others are taken as written
++				if name in ("videomode", "videomode_50hz"):
++					return xcSetMode(value)
++				return True
+ 			print("[VideoOutput] simulation: %s would be set to %s" % (name, value))
+ 			return True
+ 		return writeText(self.root + name, value)
+-- 
+2.39.5
+

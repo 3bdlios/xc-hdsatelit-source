@@ -1,0 +1,110 @@
+From 173389b97610844a98545a7ad62dfe6f02c45ba1 Mon Sep 17 00:00:00 2001
+From: user <user@localhost.localdomain>
+Date: Fri, 11 Dec 2026 20:20:47 +0300
+Subject: [PATCH 20/30] XC: the volume and the mute go to the ALSA Master
+ control and the outputs of the chip (dreamaudiod)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ lib/dvb/volume.cpp | 57 ++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 57 insertions(+)
+
+diff --git a/lib/dvb/volume.cpp b/lib/dvb/volume.cpp
+index 97009eb..c0c6c14 100644
+--- a/lib/dvb/volume.cpp
++++ b/lib/dvb/volume.cpp
+@@ -4,6 +4,11 @@
+ #include <fcntl.h>
+ #include <sys/ioctl.h>
+ #include <unistd.h>
++#ifdef GTX_DVB_AV
++#include <math.h>
++#include <string.h>
++#include <sound/asound.h>
++#endif
+ 
+ #if HAVE_DVB_API_VERSION < 3
+ #define VIDEO_DEV "/dev/dvb/card0/video0"
+@@ -19,6 +24,47 @@
+ 
+ eDVBVolumecontrol* eDVBVolumecontrol::instance = NULL;
+ 
++#ifdef GTX_DVB_AV
++/* XC: the sound of the box is played by dreamaudiod, which applies the ALSA "Master" control (0..255, -51 dB + 0.2 dB a
++   step); AUDIO_SET_MIXER does not reach it. Written by name through the control device, without libasound. */
++static void xcAlsaWrite(const char *name, long value)
++{
++	int fd = ::open("/dev/snd/controlC0", O_RDWR | O_CLOEXEC);
++	if (fd < 0)
++		return;
++	struct snd_ctl_elem_value v;
++	memset(&v, 0, sizeof(v));
++	v.id.iface = SNDRV_CTL_ELEM_IFACE_MIXER;
++	strncpy((char *)v.id.name, name, sizeof(v.id.name) - 1);
++	v.value.integer.value[0] = value;
++	v.value.integer.value[1] = value;
++	if (::ioctl(fd, SNDRV_CTL_IOCTL_ELEM_WRITE, &v) < 0)
++		eDebug("[eDVBVolumecontrol] ALSA %s: %m", name);
++	::close(fd);
++}
++
++/* the level (0..100) on a log scale as the other XC images: 100 = 0 dB */
++static void xcAlsaLevel(int level)
++{
++	long db100 = -5100;
++	if (level >= 100)
++		db100 = 0;
++	else if (level > 0)
++		db100 = (long)(2000.0 * log10(level / 100.0));
++	if (db100 < -5100)
++		db100 = -5100;
++	xcAlsaWrite("Master", (db100 + 5100) / 20);
++}
++
++/* Master stops at -51 dB, not at silence: the outputs of the chip are muted as well */
++static void xcAlsaMute(bool on)
++{
++	xcAlsaWrite("Audio hdmi-out mute", on ? 1 : 0);
++	xcAlsaWrite("Audio spdif mute", on ? 1 : 0);
++	xcAlsaWrite("Audio spdif_b mute", on ? 1 : 0);
++}
++#endif
++
+ eDVBVolumecontrol* eDVBVolumecontrol::getInstance()
+ {
+ 	if (instance == NULL)
+@@ -88,6 +134,9 @@ void eDVBVolumecontrol::setVolume(int left, int right)
+ #endif
+ 
+ 	eDebug("Setvolume: %d %d (raw)", leftVol, rightVol);
++#ifdef GTX_DVB_AV
++	xcAlsaLevel(muted ? 0 : leftVol);
++#endif
+ 	eDebug("Setvolume: %d %d (-1db)", left, right);
+ #if HAVE_DVB_API_VERSION < 3
+ 	eDebug("Setvolume: %d %d (lin)", mixer.volume_left, mixer.volume_right);
+@@ -134,6 +183,10 @@ void eDVBVolumecontrol::volumeMute()
+ #endif
+ 	closeMixer(fd);
+ 	muted = true;
++#ifdef GTX_DVB_AV
++	xcAlsaLevel(0);
++	xcAlsaMute(true);
++#endif
+ 
+ 	//HACK?
+ 	FILE *f;
+@@ -155,6 +208,10 @@ void eDVBVolumecontrol::volumeUnMute()
+ #endif
+ 	closeMixer(fd);
+ 	muted = false;
++#ifdef GTX_DVB_AV
++	xcAlsaMute(false);
++	xcAlsaLevel(leftVol);
++#endif
+ 
+ 	//HACK?
+ 	FILE *f;
+-- 
+2.39.5
+

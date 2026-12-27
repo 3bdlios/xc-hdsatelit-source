@@ -1,0 +1,536 @@
+XC X-CYBER: the HD Satelit dvbmediasink patches on the gtxcombo commit 146a09a
+
+The XC X-CYBER needs "add gtxcombo support" (newer than the commit HD Satelit pins). The
+HD Satelit patches 0011 aac-config-sbr, 0001 evenimente-video-dupa-eos, 0002 avc3, 0012 avcc,
+0001 dts-recodat-in-ac3, 0011 rate-standard, 0007 lungimi-nal and 0008 camp-fara-pts in their
+order, rebased: 0001 (EOS poll) after the Dream block, 0012 as the whole H.264 block.
+
+diff --git a/common.c b/common.c
+index 955980b..e20ba50 100644
+--- a/common.c
++++ b/common.c
+@@ -149,6 +149,22 @@ gboolean get_ac3_downmix_setting()
+ 	return ret;
+ }
+ 
++/* Recodarea DTS -> AC3 (elementul hdsdtsac3): pornita din enigma2 cand fisierul incepe cu "1". */
++#define DTS_AC3_SETARE "/etc/enigma2/hds-dts-ac3"
++
++gboolean get_dts_ac3_setting()
++{
++	char c = 0;
++	FILE *f = fopen(DTS_AC3_SETARE, "r");
++	if (f)
++	{
++		if (fread(&c, 1, 1, f) != 1)
++			c = 0;
++		fclose(f);
++	}
++	return c == '1';
++}
++
+ gboolean get_downmix_ready()
+ {
+ 	gboolean ret = FALSE;
+diff --git a/common.h b/common.h
+index 81e6951..7d1935f 100644
+--- a/common.h
++++ b/common.h
+@@ -35,6 +35,7 @@ void gst_sleepms(uint32_t msec);
+ void gst_sleepus(uint32_t usec);
+ gboolean get_dts_downmix_setting();
+ gboolean get_ac3_downmix_setting();
++gboolean get_dts_ac3_setting();
+ gboolean get_downmix_ready();
+ gboolean is_video_ready();
+ #endif
+diff --git a/gstdvbaudiosink.c b/gstdvbaudiosink.c
+index 17fbc65..bf0b7ab 100644
+--- a/gstdvbaudiosink.c
++++ b/gstdvbaudiosink.c
+@@ -75,6 +75,7 @@
+ 
+ #include "common.h"
+ #include "gstdvbaudiosink.h"
++#include "hds-aac-asc.h"
+ #include "gstdvbsink-marshal.h"
+ #ifdef DREAMBOX
+ #include "dtsframe.h"
+@@ -208,13 +209,13 @@ static guint gst_dvbaudiosink_signals[LAST_SIGNAL] = { 0 };
+ 		"audio/x-raw, " \
+ 		"format = (string) { "GST_AUDIO_NE(S32)", "GST_AUDIO_NE(S24)", "GST_AUDIO_NE(S16)", S8, "GST_AUDIO_NE(U32)", "GST_AUDIO_NE(U24)", "GST_AUDIO_NE(U16)", U8 }, " \
+ 		"layout = (string) { interleaved, non-interleaved }, " \
+-		"rate = (int) [ 1, 48000 ], " "channels = (int) [ 1, 2 ]; "
++		"rate = (int) { 32000, 44100, 48000 }, " "channels = (int) [ 1, 2 ]; "
+ #else
+ #define PCMCAPS \
+ 		"audio/x-raw, " \
+ 		"format = (string) { "GST_AUDIO_NE(S32)", "GST_AUDIO_NE(S24)", "GST_AUDIO_NE(S16)", S8, "GST_AUDIO_NE(U32)", "GST_AUDIO_NE(U24)", "GST_AUDIO_NE(U16)", U8 }, " \
+ 		"layout = (string) { interleaved, non-interleaved }, " \
+-		"rate = (int) [ 1, MAX ], " "channels = (int) [ 1, 2 ]; "
++		"rate = (int) { 32000, 44100, 48000 }, " "channels = (int) [ 1, 2 ]; "
+ #endif
+ 
+ static GstStaticPadTemplate sink_factory =
+@@ -636,7 +637,16 @@ static GstCaps *gst_dvbaudiosink_get_caps(GstBaseSink *basesink, GstCaps *filter
+ 
+ #if defined(HAVE_DTS) && ((!defined(DREAMBOX) && !defined(VUPLUS) && !defined(OSMIO4K)) || ((defined(DREAMBOX) || defined(VUPLUS)) && !defined(HAVE_DTSDOWNMIX)))
+ 	/* for the time the static cap has been limited to not be used in case of dts_audio_cd media */
+-	gst_caps_append(caps, gst_caps_from_string(DTSCAPS));
++	if (get_dts_ac3_setting())
++	{
++		/* DTS recodat in AC3: audio/x-dts nu se mai primeste, deci decodebin pune elementul hdsdtsac3 intre
++		 * dcaparse si sink (iese audio/x-ac3); DTS-ul de pe DVD (audio/x-private1-dts) ramane ca pana acum */
++		gst_caps_append(caps, gst_caps_from_string("audio/x-private1-dts, framed =(boolean) true; "));
++	}
++	else
++	{
++		gst_caps_append(caps, gst_caps_from_string(DTSCAPS));
++	}
+ #endif
+ #if defined(HAVE_DTSDOWNMIX) && (defined(DREAMBOX) || defined(VUPLUS) || defined(OSMIO4K))
+ 	if (!get_ac3_downmix_setting())
+@@ -730,28 +740,16 @@ static gboolean gst_dvbaudiosink_set_caps(GstBaseSink *basesink, GstCaps *caps)
+ 					GST_INFO_OBJECT(self, "MIMETYPE %s version %d(AAC-RAW)", type, mpegversion);
+ 					if (codec_data)
+ 					{
+-						guint8 h[2];
+-						gst_buffer_extract(gst_value_get_buffer(codec_data), 0, h, sizeof(h));
+-						guint8 obj_type =h[0] >> 3;
+-						guint8 rate_idx =((h[0] & 0x7) << 1) |((h[1] & 0x80) >> 7);
+-						guint8 channels =(h[1] & 0x78) >> 3;
+-						GST_INFO_OBJECT(self, "have codec data -> obj_type = %d, rate_idx = %d, channels = %d\n",
+-							obj_type, rate_idx, channels);
+-						/* Sync point over a full byte */
+-						self->aac_adts_header[0] = 0xFF;
+-						/* Sync point continued over first 4 bits + static 4 bits
+-						 *(ID, layer, protection)*/
+-						self->aac_adts_header[1] = 0xF1;
+-						if (mpegversion == 2)
+-							self->aac_adts_header[1] |= 8;
+-						/* Object type over first 2 bits */
+-						self->aac_adts_header[2] = (obj_type - 1) << 6;
+-						/* rate index over next 4 bits */
+-						self->aac_adts_header[2] |= rate_idx << 2;
+-						/* channels over last 2 bits */
+-						self->aac_adts_header[2] |= (channels & 0x4) >> 2;
+-						/* channels continued over next 2 bits + 4 bits at zero */
+-						self->aac_adts_header[3] = (channels & 0x3) << 6;
++						GstBuffer *asc_buffer = gst_value_get_buffer(codec_data);
++						gsize asc_size = asc_buffer ? gst_buffer_get_size(asc_buffer) : 0;
++						guint8 asc[64];
++						if (!asc_size || asc_size > sizeof(asc) ||
++							gst_buffer_extract(asc_buffer, 0, asc, asc_size) != asc_size ||
++							!hds_aac_adts_config(asc, asc_size, mpegversion == 2, self->aac_adts_header))
++						{
++							GST_ELEMENT_ERROR(self, STREAM, FORMAT, (NULL), ("Invalid AAC AudioSpecificConfig"));
++							return FALSE;
++						}
+ 						self->aac_adts_header_valid = TRUE;
+ 					}
+ 					else
+diff --git a/gstdvbvideosink.c b/gstdvbvideosink.c
+index 4eaafd7..785de77 100644
+--- a/gstdvbvideosink.c
++++ b/gstdvbvideosink.c
+@@ -73,6 +73,7 @@
+ 
+ #include "common.h"
+ #include "gstdvbvideosink.h"
++#include "hds-avcc.h"
+ #include "gstdvbsink-marshal.h"
+ 
+ #ifndef VIDEO_SET_CODEC_DATA
+@@ -1090,6 +1091,38 @@ static void gst_dvbvideosink_class_init(GstDVBVideoSinkClass *self)
+ 
+ #define H264_BUFFER_SIZE (64*1024+2048)
+ 
++/* A buffer without PTS (the second field of an interlaced H.264/H.265 picture coded as two fields, which carries the PTS of the
++ * first field) makes basesink clip it on its DTS. After a start or a zap the segment begins at the first PTS, so the second field
++ * of the first IDR, whose DTS lies before it, was dropped and the reference pictures of the whole first GOP were broken (macro
++ * blocks in the first second). Such a buffer now follows the decision taken for the buffer with PTS before it: if that one was
++ * kept, the DTS (not used by render() without use_dts) is cleared, so basesink keeps the buffer too. Nothing else changes. */
++static GstPadProbeReturn gst_dvbvideosink_camp_fara_pts(GstPad *pad, GstPadProbeInfo *info, gpointer user_data)
++{
++	GstDVBVideoSink *self = GST_DVBVIDEOSINK(user_data);
++	GstBuffer *buffer = GST_PAD_PROBE_INFO_BUFFER(info);
++	GstSegment *segment = &GST_BASE_SINK(self)->segment;
++	GstClockTime start, end;
++	if (!buffer || segment->format != GST_FORMAT_TIME) return GST_PAD_PROBE_OK;
++	if (GST_BUFFER_PTS_IS_VALID(buffer))
++	{
++		start = GST_BUFFER_PTS(buffer);
++		end = GST_BUFFER_DURATION_IS_VALID(buffer) ? start + GST_BUFFER_DURATION(buffer) : GST_CLOCK_TIME_NONE;
++		self->hds_pts_pastrat = gst_segment_clip(segment, GST_FORMAT_TIME, start, end, NULL, NULL);
++		return GST_PAD_PROBE_OK;
++	}
++	if (!self->hds_pts_pastrat || self->use_dts || !GST_BUFFER_DTS_IS_VALID(buffer)
++		|| (self->codec_type != CT_H264 && self->codec_type != CT_H265))
++		return GST_PAD_PROBE_OK;
++	start = GST_BUFFER_DTS(buffer);
++	end = GST_BUFFER_DURATION_IS_VALID(buffer) ? start + GST_BUFFER_DURATION(buffer) : GST_CLOCK_TIME_NONE;
++	if (gst_segment_clip(segment, GST_FORMAT_TIME, start, end, NULL, NULL)) return GST_PAD_PROBE_OK;
++	GST_DEBUG_OBJECT(self, "field without PTS after a kept picture (DTS %" GST_TIME_FORMAT " before the segment): kept", GST_TIME_ARGS(start));
++	buffer = gst_buffer_make_writable(buffer);
++	GST_BUFFER_DTS(buffer) = GST_CLOCK_TIME_NONE;
++	GST_PAD_PROBE_INFO_DATA(info) = buffer;
++	return GST_PAD_PROBE_OK;
++}
++
+ /* initialize the new element
+  * instantiate pads and add them to element
+  * set functions
+@@ -1097,6 +1130,7 @@ static void gst_dvbvideosink_class_init(GstDVBVideoSinkClass *self)
+  */
+ static void gst_dvbvideosink_init(GstDVBVideoSink *self)
+ {
++	gst_pad_add_probe(GST_BASE_SINK_PAD(self), GST_PAD_PROBE_TYPE_BUFFER, gst_dvbvideosink_camp_fara_pts, self, NULL);
+ 	self->must_send_header = TRUE;
+ 	self->h264_nal_len_size = 0;
+ 	self->h264_initial_audelim_written = FALSE;
+@@ -1105,6 +1139,7 @@ static void gst_dvbvideosink_init(GstDVBVideoSink *self)
+ 	self->codec_type = CT_UNKNOWN;
+ 	self->stream_type = STREAMTYPE_UNKNOWN;
+ 	self->use_dts = FALSE;
++	self->hds_pts_pastrat = FALSE;
+ 	self->paused = self->playing = self->unlocking = self->flushing = self->first_paused = FALSE;
+ 	self->pts_written = self->using_dts_downmix = self->synchronized = self->pass_eos = FALSE;
+ 	self->lastpts = 0;
+@@ -1292,6 +1327,58 @@ static gboolean gst_dvbvideosink_unlock_stop(GstBaseSink *basesink)
+ 	return TRUE;
+ }
+ 
++/* HD Satelit (MI7): evenimentul video al driverului (marimea, cadrele pe secunda, progresiv, gamma) citit cu
++ * VIDEO_GET_EVENT si dat mai departe ca mesaj; din video_write si din bucla de dupa EOS. FALSE cand ioctl nu da nimic. */
++static gboolean video_event_post(GstBaseSink *sink, GstDVBVideoSink *self)
++{
++	GstStructure *s;
++	GstMessage *msg;
++	struct video_event evt;
++	if (ioctl(self->fd, VIDEO_GET_EVENT, &evt) < 0)
++	{
++		g_warning("failed to ioctl VIDEO_GET_EVENT!");
++		return FALSE;
++	}
++	else
++	{
++		GST_INFO_OBJECT (self, "VIDEO_EVENT %d", evt.type);
++		if (evt.type == VIDEO_EVENT_SIZE_CHANGED) {
++			s = gst_structure_new ("eventSizeChanged",
++				"aspect_ratio", G_TYPE_INT, evt.u.size.aspect_ratio == 0 ? 2 : 3,
++				"width", G_TYPE_INT, evt.u.size.w,
++				"height", G_TYPE_INT, evt.u.size.h, NULL);
++			msg = gst_message_new_element (GST_OBJECT(sink), s);
++			gst_element_post_message (GST_ELEMENT(sink), msg);
++		}
++		else if (evt.type == VIDEO_EVENT_FRAME_RATE_CHANGED)
++		{
++			s = gst_structure_new ("eventFrameRateChanged",
++				"frame_rate", G_TYPE_INT, evt.u.frame_rate, NULL);
++			msg = gst_message_new_element (GST_OBJECT(sink), s);
++			gst_element_post_message (GST_ELEMENT(sink), msg);
++		}
++		else if (evt.type == 16 /*VIDEO_EVENT_PROGRESSIVE_CHANGED*/)
++		{
++			s = gst_structure_new ("eventProgressiveChanged",
++				"progressive", G_TYPE_INT, evt.u.frame_rate, NULL);
++			msg = gst_message_new_element (GST_OBJECT(sink), s);
++			gst_element_post_message (GST_ELEMENT(sink), msg);
++		}
++		else if (evt.type == 17 /*VIDEO_EVENT_GAMMA_CHANGED*/)
++		{
++			s = gst_structure_new ("eventGammaChanged",
++				"gamma", G_TYPE_INT, evt.u.frame_rate, NULL);
++			msg = gst_message_new_element (GST_OBJECT(sink), s);
++			gst_element_post_message (GST_ELEMENT(sink), msg);
++		}
++		else
++		{
++			g_warning ("unhandled DVBAPI Video Event %d", evt.type);
++		}
++	}
++	return TRUE;
++}
++
+ static gboolean gst_dvbvideosink_event(GstBaseSink *sink, GstEvent *event)
+ {
+ 	GstDVBVideoSink *self = GST_DVBVIDEOSINK (sink);
+@@ -1325,6 +1412,7 @@ static gboolean gst_dvbvideosink_event(GstBaseSink *sink, GstEvent *event)
+ 		dream_flush(self);
+ #endif
+ 		self->flushing = FALSE;
++		self->hds_pts_pastrat = FALSE;
+ 		GST_OBJECT_UNLOCK(self);
+ 		/* flush while media is playing requires a delay before rendering */
+ 		if (self->using_dts_downmix && !self->paused)
+@@ -1348,7 +1436,7 @@ static gboolean gst_dvbvideosink_event(GstBaseSink *sink, GstEvent *event)
+ 		pfd[0].fd = self->unlockfd[0];
+ 		pfd[0].events = POLLIN;
+ 		pfd[1].fd = self->fd;
+-		pfd[1].events = POLLIN;
++		pfd[1].events = POLLIN | POLLPRI;
+ #ifdef DREAMNEXTGEN
+ 		/* readable means a pending event here, not an empty buffer: wait
+ 		 * for the PTS on screen to stand still */
+@@ -1360,6 +1448,7 @@ static gboolean gst_dvbvideosink_event(GstBaseSink *sink, GstEvent *event)
+ 		}
+ #endif
+ 		int x = 0;
++		int evenimente = 0;
+ 		int retval = 0;
+ 		gint64 previous_pts = 0;
+ 		gint64 current_pts = 0;
+@@ -1382,6 +1471,15 @@ static gboolean gst_dvbvideosink_event(GstBaseSink *sink, GstEvent *event)
+ 				ret = FALSE;
+ 				break;
+ 			}
++			/* HD Satelit (MI7): fisierele TS scurte, servite repede, se scriu tot inainte ca driverul sa ridice evenimentul
++			 * marimii; fara POLLPRI aici el nu se mai citea si redarea ramanea fara marime. Dupa un ioctl gol sau dupa 32 de
++			 * evenimente POLLPRI nu se mai urmareste (fara bucla fara asteptare). */
++			else if (pfd[1].revents & POLLPRI)
++			{
++				if (!video_event_post(sink, self) || ++evenimente >= 32)
++					pfd[1].events &= ~POLLPRI;
++				continue;
++			}
+ 			/* video must first wait up on right playposition before sending eos by driver or position 
+ 			 * on fast boxes like the 4 K's the eos is send by short media (below buffer video-mem buffer lenght) to early
+ 			 * The video did not had the time to start playing.
+@@ -1459,6 +1557,7 @@ static gboolean gst_dvbvideosink_event(GstBaseSink *sink, GstEvent *event)
+ 		start_dvb = start / 11111LL;
+ 		GST_INFO_OBJECT(self, "SEGMENT rate=%f format=%d start=%"G_GUINT64_FORMAT " pos=%"G_GUINT64_FORMAT, rate, format, start, pos);
+ 		GST_INFO_OBJECT(self, "SEGMENT DVB TIMESTAMP=%"G_GINT64_FORMAT " HEXFORMAT %#"G_GINT64_MODIFIER "x", start_dvb, start_dvb);
++		self->hds_pts_pastrat = FALSE;
+ 		if (format == GST_FORMAT_TIME)
+ 		{
+ 			self->timestamp_offset = start - pos;
+@@ -1611,50 +1710,7 @@ static int video_write(GstBaseSink *sink, GstDVBVideoSink *self, GstBuffer *buff
+ 		}
+ 		if (pfd[1].revents & POLLPRI)
+ 		{
+-			GstStructure *s;
+-			GstMessage *msg;
+-			struct video_event evt;
+-			if (ioctl(self->fd, VIDEO_GET_EVENT, &evt) < 0)
+-			{
+-				g_warning("failed to ioctl VIDEO_GET_EVENT!");
+-			}
+-			else
+-			{
+-				GST_INFO_OBJECT (self, "VIDEO_EVENT %d", evt.type);
+-				if (evt.type == VIDEO_EVENT_SIZE_CHANGED) {
+-					s = gst_structure_new ("eventSizeChanged",
+-						"aspect_ratio", G_TYPE_INT, evt.u.size.aspect_ratio == 0 ? 2 : 3,
+-						"width", G_TYPE_INT, evt.u.size.w,
+-						"height", G_TYPE_INT, evt.u.size.h, NULL);
+-					msg = gst_message_new_element (GST_OBJECT(sink), s);
+-					gst_element_post_message (GST_ELEMENT(sink), msg);
+-				}
+-				else if (evt.type == VIDEO_EVENT_FRAME_RATE_CHANGED)
+-				{
+-					s = gst_structure_new ("eventFrameRateChanged",
+-						"frame_rate", G_TYPE_INT, evt.u.frame_rate, NULL);
+-					msg = gst_message_new_element (GST_OBJECT(sink), s);
+-					gst_element_post_message (GST_ELEMENT(sink), msg);
+-				}
+-				else if (evt.type == 16 /*VIDEO_EVENT_PROGRESSIVE_CHANGED*/)
+-				{
+-					s = gst_structure_new ("eventProgressiveChanged",
+-						"progressive", G_TYPE_INT, evt.u.frame_rate, NULL);
+-					msg = gst_message_new_element (GST_OBJECT(sink), s);
+-					gst_element_post_message (GST_ELEMENT(sink), msg);
+-				}
+-				else if (evt.type == 17 /*VIDEO_EVENT_GAMMA_CHANGED*/)
+-				{
+-					s = gst_structure_new ("eventGammaChanged",
+-						"gamma", G_TYPE_INT, evt.u.frame_rate, NULL);
+-					msg = gst_message_new_element (GST_OBJECT(sink), s);
+-					gst_element_post_message (GST_ELEMENT(sink), msg);
+-				}
+-				else
+-				{
+-					g_warning ("unhandled DVBAPI Video Event %d", evt.type);
+-				}
+-			}
++			video_event_post(sink, self);
+ 		}
+ 		if (pfd[1].revents & POLLOUT)
+ 		{
+@@ -1828,13 +1884,20 @@ static GstFlowReturn gst_dvbvideosink_render(GstBaseSink *sink, GstBuffer *buffe
+ 		}
+ 	}
+ 
+-	if (GST_BUFFER_PTS_IS_VALID(buffer) || (self->use_dts && GST_BUFFER_DTS_IS_VALID(buffer)))
++	gboolean has_timestamp = GST_BUFFER_PTS_IS_VALID(buffer) || (self->use_dts && GST_BUFFER_DTS_IS_VALID(buffer));
++	if (has_timestamp)
+ 	{
+ 		pes_header[7] = 0x80; /* pts */
+ 		pes_header[8] = 5; /* pts size */
+ 		pes_header_len += 5;
+ 		pes_set_pts(GST_BUFFER_PTS_IS_VALID(buffer) ? GST_BUFFER_PTS(buffer) : GST_BUFFER_DTS(buffer), pes_header);
++	}
+ 
++	/* NAL length prefixes (avc, hvc1) become start codes in every access unit, also in the ones without a timestamp: the
++	   second field of an interlaced picture can come with the PTS of the first field, and h264parse then pushes it without
++	   PTS. Written with the prefixes the decoder loses that field, so the reference pictures break (macro blocks). */
++	if (has_timestamp || ((self->codec_type == CT_H264 || self->codec_type == CT_H265) && self->h264_nal_len_size > 0))
++	{
+ 		if (self->codec_data)
+ 		{
+ 			if (self->must_send_header)
+@@ -2270,96 +2333,55 @@ static gboolean gst_dvbvideosink_set_caps(GstBaseSink *basesink, GstCaps *caps)
+ 		const GValue *cd_data = gst_structure_get_value(structure, "codec_data");
+ 		self->stream_type = STREAMTYPE_MPEG4_H264;
+ 		self->codec_type = CT_H264;
++		self->h264_nal_len_size = 0;
+ 		if (cd_data)
+ 		{
+-			unsigned char tmp[2048];
+-			unsigned int tmp_len = 0;
+-			GstBuffer *codec_data = gst_value_get_buffer(cd_data);
+-			guint8 *data;
+-			gsize cd_len;
+-			unsigned int cd_pos = 0;
+-			GstMapInfo codecdatamap;
+-			gst_buffer_map(codec_data, &codecdatamap, GST_MAP_READ);
+-			data = codecdatamap.data;
+-			cd_len = codecdatamap.size;
+-			GST_INFO_OBJECT (self, "H264 have codec data..!");
+-			if (cd_len > 7 && data[0] == 1)
++			/* avcC without SPS (avc3), several SPS/PPS and records over 2048 bytes: one checked parser (hds-avcc.h).
++			 * codec_data that is not an avcC version 1 record is ignored with a warning, as before. */
++			GstBuffer *input = gst_value_get_buffer(cd_data);
++			GstMapInfo mapped;
++			size_t size = 0;
++			unsigned length_size = 0;
++			if (!input || !gst_buffer_map(input, &mapped, GST_MAP_READ))
+ 			{
+-				unsigned short len = (data[6] << 8) | data[7];
+-				if (cd_len >= (len + 8))
++				GST_WARNING_OBJECT (self, "H264 codec_data cannot be read, ignored");
++			}
++			else if (mapped.size < 7 || mapped.data[0] != 1)
++			{
++				GST_WARNING_OBJECT (self, "H264 codec_data is not an avcC version 1 record (%" G_GSIZE_FORMAT " bytes), ignored", mapped.size);
++				gst_buffer_unmap(input, &mapped);
++			}
++			else if (!hds_avcc_decode(mapped.data, mapped.size, NULL, 0, &size, &length_size))
++			{
++				GST_ELEMENT_ERROR(self, STREAM, FORMAT, ("Invalid H.264 configuration"),
++					("avcC with a truncated, empty or mistyped SPS/PPS, %" G_GSIZE_FORMAT " bytes", mapped.size));
++				gst_buffer_unmap(input, &mapped);
++				return FALSE;
++			}
++			else
++			{
++				self->codec_data = gst_buffer_new_allocate(NULL, size, NULL);
++				if (self->codec_data && size)
+ 				{
+-					unsigned int i=0;
+-					uint8_t profile_num[] = { 66, 77, 88, 100 };
+-					uint8_t profile_cmp[2] = { 0x67, 0x00 };
+-					const char *profile_str[] = { "baseline", "main", "extended", "high" };
+-					memcpy(tmp, "\x00\x00\x00\x01", 4);
+-					tmp_len += 4;
+-					memcpy(tmp + tmp_len, data + 8, len);
+-					for (i = 0; i < 4; ++i)
+-					{
+-						profile_cmp[1] = profile_num[i];
+-						if (!memcmp(tmp+tmp_len, profile_cmp, 2))
+-						{
+-							uint8_t level_org = tmp[tmp_len + 3];
+-							/* not for the Amlogic decoder, it sizes its buffers by the real level */
+-#ifndef DREAMNEXTGEN
+-							if (level_org > 0x29)
+-							{
+-								GST_INFO_OBJECT (self, "H264 %s profile@%d.%d patched down to 4.1!", profile_str[i], level_org / 10 , level_org % 10);
+-								tmp[tmp_len+3] = 0x29; // level 4.1
+-							}
+-							else
+-#endif
+-							{
+-								GST_INFO_OBJECT (self, "H264 %s profile@%d.%d", profile_str[i], level_org / 10 , level_org % 10);
+-							}
+-							break;
+-						}
+-					}
+-					tmp_len += len;
+-					cd_pos = 8 + len;
+-					if (cd_len > (cd_pos + 2))
++					GstMapInfo output;
++					int ok = gst_buffer_map(self->codec_data, &output, GST_MAP_WRITE);
++					if (ok)
+ 					{
+-						len = (data[cd_pos + 1] << 8) | data[cd_pos + 2];
+-						cd_pos += 3;
+-						if ((cd_len >= (cd_pos+len)) && (tmp_len+len+4 < 2048))
+-						{
+-							memcpy(tmp+tmp_len, "\x00\x00\x00\x01", 4);
+-							tmp_len += 4;
+-							memcpy(tmp+tmp_len, data+cd_pos, len);
+-							tmp_len += len;
+-							self->codec_data = gst_buffer_new_and_alloc(tmp_len);
+-							gst_buffer_fill(self->codec_data, 0, tmp, tmp_len);
+-							self->h264_nal_len_size = (data[4] & 0x03) + 1;
+-						}
+-						else
+-						{
+-							GST_WARNING_OBJECT (self, "codec_data too short(4)");
+-						}
++						ok = hds_avcc_decode(mapped.data, mapped.size, output.data, output.size, &size, &length_size);
++						gst_buffer_unmap(self->codec_data, &output);
+ 					}
+-					else
++					if (!ok)
+ 					{
+-						GST_WARNING_OBJECT (self, "codec_data too short(3)");
++						gst_buffer_unref(self->codec_data);
++						self->codec_data = NULL;
+ 					}
+ 				}
+-				else
+-				{
+-					GST_WARNING_OBJECT (self, "codec_data too short(2)");
+-				}
+-			}
+-			else if (cd_len <= 7)
+-			{
+-				GST_WARNING_OBJECT (self, "codec_data too short(1)");
+-			}
+-			else
+-			{
+-				GST_WARNING_OBJECT (self, "wrong avcC version %d!", data[0]);
++				gst_buffer_unmap(input, &mapped);
++				if (!self->codec_data)
++					return FALSE;
++				self->h264_nal_len_size = length_size;
++				GST_INFO_OBJECT (self, "H264 avcC: %" G_GSIZE_FORMAT " bytes of SPS/PPS, NAL length size %u", size, length_size);
+ 			}
+-			gst_buffer_unmap(codec_data, &codecdatamap);
+-		}
+-		else
+-		{
+-			self->h264_nal_len_size = 0;
+ 		}
+ 		GST_INFO_OBJECT (self, "MIMETYPE video/x-h264 -> STREAMTYPE_MPEG4_H264");
+ 	}
+@@ -2896,6 +2918,7 @@ static gboolean gst_dvbvideosink_stop(GstBaseSink *basesink)
+ 	self->codec_type = CT_UNKNOWN;
+ 	self->stream_type = STREAMTYPE_UNKNOWN;
+ 	self->use_dts = FALSE;
++	self->hds_pts_pastrat = FALSE;
+ 	self->paused = self->playing = self->unlocking = self->flushing = self->first_paused = FALSE;
+ 	self->pts_written = self->using_dts_downmix = self->synchronized = self->pass_eos = FALSE;
+ 	self->lastpts = 0;
+diff --git a/gstdvbvideosink.h b/gstdvbvideosink.h
+index 58fb0a0..150c397 100644
+--- a/gstdvbvideosink.h
++++ b/gstdvbvideosink.h
+@@ -173,6 +173,7 @@ struct _GstDVBVideoSink
+ 	t_codec_type codec_type;
+ 	t_stream_type stream_type;
+ 	gboolean use_dts;
++	gboolean hds_pts_pastrat; /* bufferul cu PTS dinainte a ramas in segment */
+ 
+ 	char saved_fallback_framerate[16];
+ 

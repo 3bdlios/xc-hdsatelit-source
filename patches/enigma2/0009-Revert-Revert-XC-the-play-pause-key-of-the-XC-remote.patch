@@ -1,0 +1,35 @@
+From abd3727f3c30e88f3685d0d1965ce37bcfa744c6 Mon Sep 17 00:00:00 2001
+From: user <user@localhost.localdomain>
+Date: Fri, 11 Dec 2026 15:15:56 +0300
+Subject: [PATCH 09/30] Revert "Revert "XC: the play/pause key of the XC
+ remotes acts as pause""
+
+This reverts commit e7a2d8dfd5cba0ea3cbdf56caaaf80f27ab4be6b.
+---
+ data/keymap.xml | 10 ++++++----
+ 1 file changed, 6 insertions(+), 4 deletions(-)
+
+diff --git a/data/keymap.xml b/data/keymap.xml
+index 617d16e..8f3800e 100755
+--- a/data/keymap.xml
++++ b/data/keymap.xml
+@@ -238,10 +238,12 @@
+ 		<key id="KEY_PLAY" mapto="play_r" flags="r" />
+ 		<key id="KEY_PLAY" mapto="play_l" flags="l" />
+ 		<key id="KEY_PLAY" mapto="play_b" flags="b" />
+-		<key id="KEY_PLAYPAUSE" mapto="play_m" flags="m" />
+-		<key id="KEY_PLAYPAUSE" mapto="play_r" flags="r" />
+-		<key id="KEY_PLAYPAUSE" mapto="play_l" flags="l" />
+-		<key id="KEY_PLAYPAUSE" mapto="play_b" flags="b" />
++		<!-- XC: the XC remotes have one play/pause key (KEY_PLAYPAUSE) and no KEY_PAUSE: it acts as pause, which starts
++		     the timeshift on live TV and pauses and resumes in the timeshift and in films -->
++		<key id="KEY_PLAYPAUSE" mapto="pause_m" flags="m" />
++		<key id="KEY_PLAYPAUSE" mapto="pause_r" flags="r" />
++		<key id="KEY_PLAYPAUSE" mapto="pause_l" flags="l" />
++		<key id="KEY_PLAYPAUSE" mapto="pause_b" flags="b" />
+ 		<key id="KEY_PAUSE" mapto="pause_m" flags="m" />
+ 		<key id="KEY_PAUSE" mapto="pause_r" flags="r" />
+ 		<key id="KEY_PAUSE" mapto="pause_l" flags="l" />
+-- 
+2.39.5
+

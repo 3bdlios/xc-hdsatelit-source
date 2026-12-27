@@ -1,0 +1,60 @@
+From 88763ff84b01c32eb31ecb3a7e9d5a0305adc595 Mon Sep 17 00:00:00 2001
+From: user <user@localhost.localdomain>
+Date: Fri, 11 Dec 2026 19:58:06 +0300
+Subject: [PATCH 18/30] XC: wind the frame decoder by key frames in free run
+ (the picture stood still while winding)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ lib/dvb/decoder.cpp | 13 +++++++++++++
+ lib/dvb/decoder.h   |  3 +++
+ 2 files changed, 16 insertions(+)
+
+diff --git a/lib/dvb/decoder.cpp b/lib/dvb/decoder.cpp
+index 40c1db5..3e75d6b 100644
+--- a/lib/dvb/decoder.cpp
++++ b/lib/dvb/decoder.cpp
+@@ -837,6 +837,14 @@ void eDVBVideo::setFramePaused(bool paused)
+ }
+ #endif
+ 
++#ifdef GTX_DVB_AV
++void eDVBVideo::setTrickmode(bool on)
++{
++	if (m_dev == 0 && m_sw_demux)
++		m_sw_demux->setTrickmode(on);
++}
++#endif
++
+ void eDVBVideo::freeze()
+ {
+ #ifdef GTX_DVB_AV
+@@ -1628,6 +1636,11 @@ int eTSMPEGDecoder::setState()
+ 			else
+ 				m_video->freeze();
+ 		}
++#ifdef GTX_DVB_AV
++		/* XC: the frame decoder winds by key frames shown as they come while the cue skips (no rate control) */
++		if (m_decoder == 0 && m_video && (changed & (changeState|changeVideo)))
++			m_video->setTrickmode(m_state == stateDecoderFastForward || m_state == stateTrickmode);
++#endif
+ 		if (changed & (changeState|changeAudio) && m_audio)
+ 		{
+ 			if (s[0])
+diff --git a/lib/dvb/decoder.h b/lib/dvb/decoder.h
+index 7a8e3d0..a9c02f4 100644
+--- a/lib/dvb/decoder.h
++++ b/lib/dvb/decoder.h
+@@ -74,6 +74,9 @@ private:
+ 	void hdsFollowAspect();
+ #endif
+ public:
++#ifdef GTX_DVB_AV
++	void setTrickmode(bool on);
++#endif
+ 	/* numerotarea driverului (VIDEO_SET_STREAMTYPE), egala cu videoStream din pmt.h si cu valorile VIDEO_STREAMTYPE_* din decoder.cpp;
+ 	   singura exceptie: H265_HEVC ajunge la driverul Dreambox ca 22 (decoder.cpp, HAVE_DREAMBOX_AV) */
+ 	enum { MPEG2, MPEG4_H264, VC1 = 3, MPEG4_Part2, VC1_SM, MPEG1, H265_HEVC, CAVS = 16 };
+-- 
+2.39.5
+

@@ -1,0 +1,50 @@
+From 1d2bfdb413fec4974987d184d8c124cff0fd0bc2 Mon Sep 17 00:00:00 2001
+From: user <user@localhost.localdomain>
+Date: Fri, 11 Dec 2026 20:12:50 +0300
+Subject: [PATCH 19/30] XC: wind 2x..8x by skipping too (the frame decoder has
+ no fast forward)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ lib/dvb/dvb.cpp            | 5 +++++
+ lib/service/servicedvb.cpp | 8 ++++++++
+ 2 files changed, 13 insertions(+)
+
+diff --git a/lib/dvb/dvb.cpp b/lib/dvb/dvb.cpp
+index 8b63e68..1580b2f 100644
+--- a/lib/dvb/dvb.cpp
++++ b/lib/dvb/dvb.cpp
+@@ -1721,6 +1721,11 @@ void eDVBChannel::cueSheetEvent(int event)
+ 
+ 				if (m_cue->m_skipmode_ratio < 0)
+ 					m_skipmode_m -= m_skipmode_n;
++#ifdef GTX_DVB_AV
++				/* forward below 16x the step is shorter than one read: take one read, the pacing sets the speed */
++				else if (m_skipmode_m < m_skipmode_n)
++					m_skipmode_m = m_skipmode_n;
++#endif
+ 
+ 				eDebug("resolved to: %d %d", m_skipmode_m, m_skipmode_n);
+ 
+diff --git a/lib/service/servicedvb.cpp b/lib/service/servicedvb.cpp
+index 5e0a84a..5d0a58c 100644
+--- a/lib/service/servicedvb.cpp
++++ b/lib/service/servicedvb.cpp
+@@ -1683,6 +1683,14 @@ RESULT eDVBServicePlay::setFastForward_internal(int ratio, bool final_seek)
+ 		skipmode = ratio;
+ 		ffratio = 1;
+ 	}
++#ifdef GTX_DVB_AV
++	/* XC: the frame decoder has no rate control: 2x..8x wind by skipping as well */
++	if (ratio > 1 && ratio <= 8)
++	{
++		skipmode = ratio;
++		ffratio = 1;
++	}
++#endif
+ 
+ 	if (m_skipmode != skipmode)
+ 	{
+-- 
+2.39.5
+

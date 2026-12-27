@@ -1,0 +1,84 @@
+From 05592f019da39829b1a1295a69576d43108f12f0 Mon Sep 17 00:00:00 2001
+From: user <user@localhost.localdomain>
+Date: Fri, 11 Dec 2026 21:09:11 +0300
+Subject: [PATCH 24/30] XC: the window of the main picture goes to
+ /sys/class/video/axis (no /proc/stb/vmpeg/0/dst_*)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ lib/gui/evideo.cpp | 47 ++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 47 insertions(+)
+
+diff --git a/lib/gui/evideo.cpp b/lib/gui/evideo.cpp
+index 76f22c9..6dbe8a5 100644
+--- a/lib/gui/evideo.cpp
++++ b/lib/gui/evideo.cpp
+@@ -3,6 +3,7 @@
+ #include <lib/gui/ewidgetdesktop.h>
+ #include <cerrno>
+ #include <cstring>
++#include <unistd.h>
+ 
+ /* HDSatelit (imaginea mica in fereastra listei de canale): ca eVideoWidget din enigma2-ul
+    mai nou (lib/gui/evideo.cpp), care merge pe u57. Dupa dst_left/top/width/height se scrie si
+@@ -40,11 +41,57 @@ static bool writeVideoProc(int decoder, const char *target, int value)
+ 	return true;
+ }
+ 
++#ifdef GTX_DVB_AV
++/* XC: the Amlogic video layer has no /proc/stb/vmpeg/N/dst_*: the window of the main picture is
++   /sys/class/video/axis, "left top right bottom" in pixels of the HDMI mode (/sys/class/display/mode) */
++static bool setVideoAxis(int left, int top, int width, int height)
++{
++	int w = 1920, h = 1080;
++	FILE *m = fopen("/sys/class/display/mode", "r");
++	if (m)
++	{
++		int lines = 0;
++		if (fscanf(m, "%d", &lines) == 1)
++		{
++			if (lines >= 2160) { w = 3840; h = 2160; }
++			else if (lines >= 1080) { w = 1920; h = 1080; }
++			else if (lines >= 720) { w = 1280; h = 720; }
++			else if (lines >= 576) { w = 720; h = 576; }
++			else if (lines >= 480) { w = 720; h = 480; }
++		}
++		fclose(m);
++	}
++	int x1 = 0, y1 = 0, x2 = w - 1, y2 = h - 1;
++	if (width && height)
++	{
++		x1 = left * w / 720;
++		y1 = top * h / 576;
++		x2 = (left + width) * w / 720 - 1;
++		y2 = (top + height) * h / 576 - 1;
++	}
++	FILE *f = fopen("/sys/class/video/axis", "w");
++	if (!f)
++	{
++		eDebug("[eVideoWidget] failed to open /sys/class/video/axis - %m");
++		return false;
++	}
++	bool ok = fprintf(f, "%d %d %d %d\n", x1, y1, x2, y2) > 0;
++	if (fclose(f) != 0)
++		ok = false;
++	eDebug("[eVideoWidget] video axis %d %d %d %d (%dx%d)", x1, y1, x2, y2, w, h);
++	return ok;
++}
++#endif
++
+ /* left/top/width/height in coordonate 720x576; 0 0 0 0 = ecran intreg */
+ static bool setVideoPosition(int decoder, int left, int top, int width, int height)
+ {
+ 	eDebug("[eVideoWidget] decoder %d: %d,%d %dx%d (720x576)%s", decoder, left, top, width, height,
+ 		(width || height) ? "" : " ecran intreg");
++#ifdef GTX_DVB_AV
++	if (decoder == 0 && access("/proc/stb/vmpeg/0/dst_left", F_OK) != 0)
++		return setVideoAxis(left, top, width, height);
++#endif
+ 	if (writeVideoProc(decoder, "left", left)
+ 		&& writeVideoProc(decoder, "top", top)
+ 		&& writeVideoProc(decoder, "width", width)
+-- 
+2.39.5
+

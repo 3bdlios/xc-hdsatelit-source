@@ -1,0 +1,69 @@
+From 2183d7074d74a3beb4071cded2b9d484a432585e Mon Sep 17 00:00:00 2001
+From: user <user@localhost.localdomain>
+Date: Sat, 12 Dec 2026 03:20:07 +0300
+Subject: [PATCH 29/30] XC: Software update from the XC feed signed with the XC
+ key, on the XC boot drive (the HD Satelit server has no XC packages)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ lib/python/Components/HdsActualizari.py | 8 +++++++-
+ lib/python/Components/HdsSemnatura.py   | 5 +++++
+ 2 files changed, 12 insertions(+), 1 deletion(-)
+
+diff --git a/lib/python/Components/HdsActualizari.py b/lib/python/Components/HdsActualizari.py
+index 7f96b16..79e755e 100644
+--- a/lib/python/Components/HdsActualizari.py
++++ b/lib/python/Components/HdsActualizari.py
+@@ -1,5 +1,6 @@
+ # -*- coding: utf-8 -*-
+ # Copyright (C) 2026 moneasoftware.com (Monea Eduard) & hdsatelit.com (HD Satelit)
++# Modified for the XCONN X-CYBER (XC drivers, Amlogic S905X3), December 2026
+ # SPDX-License-Identifier: GPL-2.0-only
+ #
+ # HdsActualizari.py: "Actualizare software" prin pachete opkg, din feedul imaginii.
+@@ -132,6 +133,11 @@ def _t(text):
+ 
+ 
+ ADRESA_FEED = 'https://stb.hdsatelit.com/feed'
++# XC (XCONN X-CYBER): the image of the XC boot drive updates from the XC feed (same layout <canal>/<baza>/<arh>, stare.json
++# signed with the XC key of Components/HdsSemnatura)
++XC_ADRESA_FEED = 'https://raw.githubusercontent.com/3bdlios/xc-images-hdsatelit/main/feed'
++if os.path.isfile('/run/xc-boot/xc/raw-kernel-v1'):
++	ADRESA_FEED = XC_ADRESA_FEED
+ GAZDA_FEED = 'stb.hdsatelit.com'
+ FISIER_MODEL = '/etc/hdsatelit-model'
+ CONF_PUBLIC = '/etc/opkg/hdsatelit-feed.conf'
+@@ -316,7 +322,7 @@ _LUCRARI_NUMARARE = []
+ _BAZA = re.compile(r'^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\Z')
+ # versiunea vazuta de om (si vechile nume x.y.z.N de dinainte de versiunile simple)
+ _VERSIUNE = re.compile(r'^[0-9]{1,3}(?:\.[0-9]{1,3}){2,3}\Z')
+-_ADRESA_FEED = re.compile(r'^https://stb\.hdsatelit\.com/feed/(proba|public)/([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})/'
++_ADRESA_FEED = re.compile(r'^' + re.escape(ADRESA_FEED) + r'/(proba|public)/([0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})/'
+ 	r'([a-z0-9][a-z0-9_\-]{0,63})/?\Z')
+ _SHA256 = re.compile(r'^[0-9a-f]{64}\Z')
+ _FISIER_IPK = re.compile(r'^[A-Za-z0-9][A-Za-z0-9+._~\-]{0,200}\.ipk\Z')
+diff --git a/lib/python/Components/HdsSemnatura.py b/lib/python/Components/HdsSemnatura.py
+index aa718b0..cf598e0 100644
+--- a/lib/python/Components/HdsSemnatura.py
++++ b/lib/python/Components/HdsSemnatura.py
+@@ -1,5 +1,6 @@
+ # -*- coding: utf-8 -*-
+ # Copyright (C) 2026 moneasoftware.com (Monea Eduard) & hdsatelit.com (HD Satelit)
++# Modified for the XCONN X-CYBER (XC drivers, Amlogic S905X3), December 2026
+ # SPDX-License-Identifier: GPL-2.0-only
+ #
+ # HdsSemnatura.py: semnatura actualizarilor prin pachete. Receptorul instaleaza
+@@ -44,6 +45,10 @@ CHEI = (
+ 	('5b37a168db304d40', 'fc8a0063059ac962293f24e9df0eec6b9631bde629d8d95f137b6f30f12d6f51', 'principala'),  # 13.10.2026
+ 	('ab509255ca887bca', '417c5679b51965e3d72c126ecd49cb94f1ee81aaa618305bc6093142b28311cb', 'rezerva'),  # 13.10.2026
+ )
++# XC (XCONN X-CYBER): the image of the XC boot drive updates from the XC feed, signed with the XC key
++import os as _os
++if _os.path.isfile('/run/xc-boot/xc/raw-kernel-v1'):
++	CHEI = CHEI + (('d730d7f65a4b14d8', 'dd450549cec0320acd6049b7659830ff5fb42a1c307189802c8b5bc71375a629', 'xc'),)  # 12.12.2026
+ # id-urile cheilor scoase din incredere (pierdute sau furate): nu mai trec niciodata, chiar daca ar fi si in CHEI
+ REVOCATE = ()
+ 
+-- 
+2.39.5
+

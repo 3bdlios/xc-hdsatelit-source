@@ -1,0 +1,33 @@
+From 9875321474ade127082d8a4a403dfa18e50b9a3c Mon Sep 17 00:00:00 2001
+From: XC <3bdlios@gmail.com>
+Date: Fri, 11 Dec 2026 14:29:07 +0300
+Subject: [PATCH 06/30] XC: the play/pause key of other remotes reaches the
+ native remote
+
+The default translation of other remotes only takes the codes of the Viper
+remote; KEY_PLAYPAUSE of the XC remotes stayed on its own device, where no
+timeshift or seek keymap applies. It now goes to the native remote like PLAY.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ lib/driver/rcmapper.cpp | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/lib/driver/rcmapper.cpp b/lib/driver/rcmapper.cpp
+index 82448c1..49913cf 100644
+--- a/lib/driver/rcmapper.cpp
++++ b/lib/driver/rcmapper.cpp
+@@ -287,6 +287,10 @@ bool eRCMapper::process(eRCDevice *producer, std::string &device, int &code, int
+ 			drop = true;
+ 		else if (m_defaultViper && isViperCode(code))
+ 			target = code;
++		/* XC: the XC remotes have one play/pause key (KEY_PLAYPAUSE) where the Viper remote has PLAY and PAUSE; it
++		   goes to the native remote like PLAY (timeshift start, play/pause in the timeshift and in films) */
++		else if (m_defaultViper && code == KEY_PLAYPAUSE)
++			target = code;
+ 		else if (m_defaultViper && producer && producer->isKeyboard())
+ 			target = keyboardTarget(code, flags);
+ 	}
+-- 
+2.39.5
+

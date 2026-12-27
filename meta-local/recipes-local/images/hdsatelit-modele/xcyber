@@ -1,0 +1,18 @@
+# XC: XCONN X-CYBER (Amlogic S905X3, MACHINE xcyber from meta-xc-gtx), multiboot slot on the XC USB/SD drive.
+# The startup guard of enigma2.sh reads chipset and boxtype from /proc/stb/info only on the broadcom branch, so the
+# XC drivers (chipset=s905x3, boxtype=gtxcombo) are described as one; partitions=- and hw=- are not compared there.
+# The kernel is shared by all slots (sda4) and started by the XC boot menu; confirmat=nu keeps the guard lenient.
+format=1
+distro=hdsatelit
+model=XCONN X-CYBER
+machine=xcyber
+machinebuild=xcyber
+chip=s905x3
+boxtype=xcyber
+hw=-
+partitions=-
+kernel_part=sda4
+kernel_kib=0
+rootfs_part=sda2
+confirmat=nu
+familie=broadcom

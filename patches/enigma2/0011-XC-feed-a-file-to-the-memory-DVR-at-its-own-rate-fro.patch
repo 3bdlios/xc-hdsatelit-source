@@ -1,0 +1,116 @@
+From f3f4c6112c0b2a1abe961d40c897738f3cb89148 Mon Sep 17 00:00:00 2001
+From: user <user@localhost.localdomain>
+Date: Fri, 11 Dec 2026 15:35:51 +0300
+Subject: [PATCH 11/30] XC: feed a file to the memory DVR at its own rate, from
+ its PCRs (timeshift resume ran to EOF in a second)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ lib/dvb/dvb.cpp | 69 +++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 69 insertions(+)
+
+diff --git a/lib/dvb/dvb.cpp b/lib/dvb/dvb.cpp
+index ddeec56..079b712 100644
+--- a/lib/dvb/dvb.cpp
++++ b/lib/dvb/dvb.cpp
+@@ -18,6 +18,9 @@
+ #include <unistd.h>
+ #include <fcntl.h>
+ #include <sys/ioctl.h>
++#ifdef GTX_DVB_AV
++#include <time.h>
++#endif
+ 
+ DEFINE_REF(eDVBRegisteredFrontend);
+ DEFINE_REF(eDVBRegisteredDemux);
+@@ -1247,14 +1250,74 @@ public:
+ 			/* "timebase change" is for doing trickmode playback at an exact speed, even when pictures are skipped. */
+ 			/* you need to set it to 1/16 if you want 16x playback, for example. you need video master sync. */
+ 	void setTimebaseChange(int ratio) { m_timebase_change = ratio; } /* 16bit fixpoint, 0 for disable */
++#ifdef GTX_DVB_AV
++	void enablePcrPacing() { m_pace_pcr = true; }
++#endif
+ protected:
+ 	int m_iframe_search, m_iframe_state, m_pid;
+ 	int m_timebase_change;
+ 	int filterRecordData(const unsigned char *data, int len, size_t &current_span_remaining);
++#ifdef GTX_DVB_AV
++	void paceByPcr(const unsigned char *data, int len);
++	bool m_pace_pcr = false;
++	int m_clock_pid = -1;
++	int64_t m_last_pcr = -1, m_deadline_ns = 0, m_last_seen_ns = 0;
++#endif
+ };
+ 
++#ifdef GTX_DVB_AV
++/* XC: the memory DVR of the box takes a file at memory speed (a whole timeshift in a second, then EOF and back to live).
++   Feed a recording at its own multiplex rate, from the PCRs in it. */
++void eDVBChannelFilePush::paceByPcr(const unsigned char *data, int len)
++{
++	if (m_iframe_search || m_timebase_change)
++	{
++		m_last_pcr = -1;
++		return;
++	}
++	timespec ts;
++	clock_gettime(CLOCK_MONOTONIC, &ts);
++	const int64_t second = 1000000000LL;
++	const int64_t now = ts.tv_sec * second + ts.tv_nsec;
++	bool found = false;
++	for (int offset = 0; offset + 188 <= len; offset += 188)
++	{
++		const unsigned char *p = data + offset;
++		if (p[0] != 0x47 || (p[1] & 0x80) || !(p[3] & 0x20) || p[4] < 7 || p[4] > 183 || !(p[5] & 0x10))
++			continue;
++		const int pid = ((p[1] & 0x1f) << 8) | p[2];
++		if (pid != m_clock_pid)
++		{
++			if (m_clock_pid >= 0 && now - m_last_seen_ns < second / 2)
++				continue;
++			m_clock_pid = pid;
++			m_last_pcr = -1;
++		}
++		const int64_t pcr = ((int64_t)p[6] << 25) | (p[7] << 17) | (p[8] << 9) | (p[9] << 1) | (p[10] >> 7);
++		const int64_t delta = (pcr - m_last_pcr) & ((1LL << 33) - 1);
++		if (m_last_pcr < 0 || (p[5] & 0x80) || delta > 90000 || now - m_deadline_ns > second / 2)
++			m_deadline_ns = now;
++		else
++			m_deadline_ns += delta * second / 90000;
++		m_last_seen_ns = now;
++		m_last_pcr = pcr;
++		found = true;
++	}
++	if (found && m_deadline_ns > now)
++	{
++		const timespec deadline = { (time_t)(m_deadline_ns / second), (long)(m_deadline_ns % second) };
++		/* the filepush pause/stop signal interrupts this wait on a seek or a zap */
++		clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &deadline, NULL);
++	}
++}
++#endif
++
+ int eDVBChannelFilePush::filterRecordData(const unsigned char *_data, int len, size_t &current_span_remaining)
+ {
++#ifdef GTX_DVB_AV
++	if (m_pace_pcr)
++		paceByPcr(_data, len);
++#endif
+ #if 0
+ 	if (m_timebase_change)
+ 	{
+@@ -2285,6 +2348,12 @@ RESULT eDVBChannel::playSource(ePtr<iTsSource> &source, const char *streaminfo_f
+ 
+ 	m_pvr_thread = new eDVBChannelFilePush();
+ #ifdef GTX_DVB_AV
++	/* a file only: a network stream comes at its own rate */
++	{
++		struct stat st;
++		if (streaminfo_file && streaminfo_file[0] == '/' && ::stat(streaminfo_file, &st) == 0 && S_ISREG(st.st_mode))
++			m_pvr_thread->enablePcrPacing();
++	}
+ 	/* XC: the memory DVR has no read-ready commit event on a write-only fd */
+ 	m_pvr_thread->enablePVRCommit(0);
+ #else
+-- 
+2.39.5
+

@@ -1,0 +1,10 @@
+#!/bin/sh
+# XC: OSCam emu; one instance only
+case "$1" in
+start) pidof oscam-emu >/dev/null 2>&1 && exit 0; /usr/bin/oscam-emu -b -c /etc/tuxbox/config >/dev/null 2>&1 ;;
+stop) killall oscam-emu 2>/dev/null; sleep 1; killall -9 oscam-emu 2>/dev/null ;;
+restart|reload) $0 stop; sleep 1; $0 start ;;
+version|info) echo "oscam-emu" ;;
+*) echo "Usage: $0 start|stop|restart"; exit 1 ;;
+esac
+exit 0

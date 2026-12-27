@@ -1,0 +1,27 @@
+#!/bin/sh
+# XC: OSCam 11.726 (ICAM); one instance only (a second one logs in with the same account and the server refuses both)
+CAMNAME="OSCam_11.726-r798"
+export LD_LIBRARY_PATH=/usr/lib/xc-oscam
+case "$1" in
+start)
+	pidof $CAMNAME >/dev/null 2>&1 && exit 0
+	ulimit -n 1024
+	/usr/bin/$CAMNAME --daemon --pidfile /tmp/cam.pid --restart 2 --utf8 --config-dir /etc/tuxbox/config
+	;;
+stop)
+	kill "$(cat /tmp/cam.pid 2>/dev/null)" 2>/dev/null; killall $CAMNAME 2>/dev/null; sleep 1; killall -9 $CAMNAME 2>/dev/null
+	;;
+restart|reload)
+	$0 stop
+	sleep 1
+	$0 start
+	;;
+version|info)
+	echo "$CAMNAME"
+	;;
+*)
+	echo "Usage: $0 start|stop|restart"
+	exit 1
+	;;
+esac
+exit 0

@@ -1,0 +1,91 @@
+From 4aedb2bf7c723413c541c4001ed47250e82b1c2f Mon Sep 17 00:00:00 2001
+From: user <user@localhost.localdomain>
+Date: Fri, 11 Dec 2026 16:45:00 +0300
+Subject: [PATCH 15/30] XC: a winding step of a film waits for the ASYNC_DONE
+ of the last one (tsdemux lost the film on a jump 0.5 s after another)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ lib/service/servicemp3.cpp | 29 ++++++++++++++++++++++++++---
+ lib/service/servicemp3.h   |  4 ++++
+ 2 files changed, 30 insertions(+), 3 deletions(-)
+
+diff --git a/lib/service/servicemp3.cpp b/lib/service/servicemp3.cpp
+index 64488ad..8b92046 100644
+--- a/lib/service/servicemp3.cpp
++++ b/lib/service/servicemp3.cpp
+@@ -1831,6 +1831,10 @@ RESULT eServiceMP3::setFastForward(int ratio)
+ 			m_subtitle_widget->clearPage();
+ 		m_page_end_pts = -1;
+ 	}
++#ifdef GTX_DVB_AV
++	if (!m_currentTrickRatio)
++		m_xc_trick_wait = false;
++#endif
+ 	m_currentTrickRatio = ratio;
+ 	trickTick();
+ 	if (m_currentTrickRatio)
+@@ -1843,6 +1847,15 @@ RESULT eServiceMP3::setFastForward(int ratio)
+    frame of the last jump is still at or after the target, it plays up to it without a new jump, so with key frames far
+    apart the speed stays the one chosen. At the ends the player is told: evEOF near the end (it pauses there and asks
+    seekTo(-1)), evSOF at the beginning (it plays on from 0). */
++#ifdef GTX_DVB_AV
++static int64_t eHdsTimpMs()
++{
++	struct timespec ts;
++	clock_gettime(CLOCK_MONOTONIC, &ts);
++	return (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
++}
++#endif
++
+ void eServiceMP3::trickTick()
+ {
+ 	if (!m_currentTrickRatio || m_state != stRunning || !m_fir || m_fir->salturi_oprite.load())
+@@ -1883,9 +1896,16 @@ void eServiceMP3::trickTick()
+ 	gint64 ns = nsDinPts(m_trick_target);
+ 	if (ns < 0) { trickStop(); return; }
+ #ifdef GTX_DVB_AV
+-	/* XC: a key unit jump (KEY_UNIT|SNAP_*) fails on this pipeline after the first one and leaves the film stopped;
+-	   the plain jump of the number keys goes through every time */
+-	fel = GST_SEEK_FLAG_FLUSH;
++	/* XC: a jump while tsdemux still holds the data of the last one (no PCR yet) fails ("Couldn't convert start position
++	   to an offset") and leaves the film without a segment, stopped for good: the next step waits for the ASYNC_DONE of
++	   the last one (3 s at most). The target moves on meanwhile, so the speed stays the one chosen. */
++	{
++		int64_t acum = eHdsTimpMs();
++		if (m_xc_trick_wait && acum - m_xc_trick_sent_ms < 3000)
++			return;
++		m_xc_trick_wait = true;
++		m_xc_trick_sent_ms = acum;
++	}
+ #endif
+ 	std::lock_guard<std::mutex> l(m_fir->lacat);
+ 	if (m_fir->salturi_oprite.load() || m_fir->opreste)
+@@ -3311,6 +3331,9 @@ void eServiceMP3::gstBusCall(GstBus *bus, GstMessage *msg)
+ 			bool primul = !m_prerolled;
+ 			m_prerolled = true;
+ 			m_start_timer->stop();
++#ifdef GTX_DVB_AV
++			m_xc_trick_wait = false;
++#endif
+ 			/* the jumps of fast winding bring ASYNC_DONE too (with sinks that preroll): the streams stay the same */
+ 			if ( !primul && m_currentTrickRatio )
+ 				break;
+diff --git a/lib/service/servicemp3.h b/lib/service/servicemp3.h
+index aac6110..d97b5a2 100644
+--- a/lib/service/servicemp3.h
++++ b/lib/service/servicemp3.h
+@@ -233,6 +233,10 @@ private:
+ 	int m_currentTrickRatio;		/* 0 = normal play, > 1 forward, < 0 backward */
+ 	ePtr<eTimer> m_trick_timer;
+ 	pts_t m_trick_target;
++#ifdef GTX_DVB_AV
++	bool m_xc_trick_wait = false;
++	int64_t m_xc_trick_sent_ms = 0;
++#endif
+ 	bool m_trick_muted;
+ 	void trickTick();
+ 	void trickStop();
+-- 
+2.39.5
+

@@ -1,0 +1,121 @@
+From bcef22a0fa57897b3603700cd59f93be6520d53d Mon Sep 17 00:00:00 2001
+From: user <user@localhost.localdomain>
+Date: Fri, 11 Dec 2026 15:57:04 +0300
+Subject: [PATCH 13/30] XC: pace the winding steps by the stream time they
+ cover (a rewind reached the start at once)
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ lib/dvb/dvb.cpp | 43 ++++++++++++++++++++++++++++++++++++++-----
+ lib/dvb/dvb.h   |  6 ++++++
+ 2 files changed, 44 insertions(+), 5 deletions(-)
+
+diff --git a/lib/dvb/dvb.cpp b/lib/dvb/dvb.cpp
+index bb0c375..8b63e68 100644
+--- a/lib/dvb/dvb.cpp
++++ b/lib/dvb/dvb.cpp
+@@ -1252,7 +1252,6 @@ public:
+ 	void setTimebaseChange(int ratio) { m_timebase_change = ratio; } /* 16bit fixpoint, 0 for disable */
+ #ifdef GTX_DVB_AV
+ 	void enablePcrPacing() { m_pace_pcr = true; }
+-	bool pcrPacing() const { return m_pace_pcr; }
+ #endif
+ protected:
+ 	int m_iframe_search, m_iframe_state, m_pid;
+@@ -1304,9 +1303,6 @@ void eDVBChannelFilePush::paceByPcr(const unsigned char *data, int len)
+ 		m_last_pcr = pcr;
+ 		found = true;
+ 	}
+-	static int xc_n = 0;
+-	if ((++xc_n % 50) == 1)
+-		eDebug("[XCPACE] len %d found %d ahead %lld ms", len, found, (long long)((m_deadline_ns - now) / 1000000));
+ 	if (found && m_deadline_ns > now)
+ 	{
+ 		const timespec deadline = { (time_t)(m_deadline_ns / second), (long)(m_deadline_ns % second) };
+@@ -1717,6 +1713,11 @@ void eDVBChannel::cueSheetEvent(int event)
+ 				m_skipmode_m = bitrate / 8 / 90000 * m_cue->m_skipmode_ratio / 8;
+ 				m_skipmode_frames = m_cue->m_skipmode_ratio / 90000;
+ 				m_skipmode_frames_remainder = 0;
++#ifdef GTX_DVB_AV
++				m_skipmode_bitrate = bitrate;
++				m_skipmode_rate = m_skipmode_frames;
++				m_trick_last_offset = -1;
++#endif
+ 
+ 				if (m_cue->m_skipmode_ratio < 0)
+ 					m_skipmode_m -= m_skipmode_n;
+@@ -1732,6 +1733,11 @@ void eDVBChannel::cueSheetEvent(int event)
+ 			{
+ 				eDebug("skipmode ratio is 0, normal play");
+ 				m_skipmode_frames = m_skipmode_n = m_skipmode_m = 0;
++#ifdef GTX_DVB_AV
++				m_skipmode_rate = 0;
++				m_skipmode_bitrate = 0;
++				m_trick_last_offset = -1;
++#endif
+ 			}
+ 		}
+ 		m_pvr_thread->setIFrameSearch(m_skipmode_n != 0);
+@@ -1863,6 +1869,34 @@ void eDVBChannel::getNextSourceSpan(off_t current_offset, size_t bytes_read, off
+ 		}
+ 	}
+ 
++#ifdef GTX_DVB_AV
++	/* XC: the frame decoder shows the key frames as soon as they come (free run while winding), so nothing holds the
++	   file push back: pace each step by the stream time it covers, or a rewind reaches the start at once. */
++	if (m_skipmode_m && m_skipmode_bitrate > 0 && m_skipmode_rate)
++	{
++		struct timespec ts;
++		clock_gettime(CLOCK_MONOTONIC, &ts);
++		int64_t now_ms = (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
++		if (m_trick_last_offset >= 0)
++		{
++			int64_t moved = current_offset - m_trick_last_offset;
++			if (moved < 0)
++				moved = -moved;
++			int64_t target_ms = moved * 8 * 1000 / m_skipmode_bitrate / abs(m_skipmode_rate);
++			int64_t wait_ms = target_ms - (now_ms - m_trick_last_ms);
++			if (wait_ms > 2000)
++				wait_ms = 2000;
++			if (wait_ms > 0)
++			{
++				usleep(wait_ms * 1000);
++				now_ms += wait_ms;
++			}
++		}
++		m_trick_last_offset = current_offset;
++		m_trick_last_ms = now_ms;
++	}
++#endif
++
+ 	m_cue->m_lock.RdLock();
+ 
+ 	while (!m_cue->m_seek_requests.empty())
+@@ -2357,7 +2391,6 @@ RESULT eDVBChannel::playSource(ePtr<iTsSource> &source, const char *streaminfo_f
+ 		struct stat st;
+ 		if (streaminfo_file && streaminfo_file[0] == '/' && ::stat(streaminfo_file, &st) == 0 && S_ISREG(st.st_mode))
+ 			m_pvr_thread->enablePcrPacing();
+-		eDebug("[XCPACE] source %s: pacing %s", streaminfo_file ? streaminfo_file : "-", m_pvr_thread->pcrPacing() ? "on" : "off");
+ 	}
+ 	/* XC: the memory DVR has no read-ready commit event on a write-only fd */
+ 	m_pvr_thread->enablePVRCommit(0);
+diff --git a/lib/dvb/dvb.h b/lib/dvb/dvb.h
+index dbe8562..5da4185 100644
+--- a/lib/dvb/dvb.h
++++ b/lib/dvb/dvb.h
+@@ -370,6 +370,12 @@ private:
+ 	void cueSheetEvent(int event);
+ 	ePtr<eConnection> m_conn_cueSheetEvent;
+ 	int m_skipmode_m, m_skipmode_n, m_skipmode_frames, m_skipmode_frames_remainder;
++#ifdef GTX_DVB_AV
++	int m_skipmode_bitrate = 0;
++	int m_skipmode_rate = 0; /* stream seconds per second, signed */
++	off_t m_trick_last_offset = -1;
++	int64_t m_trick_last_ms = 0;
++#endif
+ 	
+ 	std::list<std::pair<off_t, off_t> > m_source_span;
+ 	void getNextSourceSpan(off_t current_offset, size_t bytes_read, off_t &start, size_t &size);
+-- 
+2.39.5
+

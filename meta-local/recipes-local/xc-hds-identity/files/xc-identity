@@ -1,0 +1,22 @@
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          xc-identity
+# Required-Start:    mountvirtfs
+# Default-Start:     S
+# Short-Description: XC X-CYBER names on the receiver information files
+### END INIT INFO
+# The XC drivers come from the base board and give its name in /proc/stb/info and in the device tree compatible list
+# (the drivers keep reading the compatible list from the kernel). HD Satelit shows these files in its diagnostics:
+# they read the XC X-CYBER names from /etc/xc instead.
+case "$1" in
+start|"")
+	for f in boxtype model; do
+		[ -e /proc/stb/info/$f ] && [ -e /etc/xc/$f ] && mount --bind /etc/xc/$f /proc/stb/info/$f
+	done
+	c=/sys/firmware/devicetree/base/compatible
+	[ -e $c ] && [ -e /etc/xc/compatible ] && mount --bind /etc/xc/compatible $c
+	;;
+stop)
+	;;
+esac
+exit 0

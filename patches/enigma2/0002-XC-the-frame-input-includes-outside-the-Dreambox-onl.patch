@@ -1,0 +1,79 @@
+From 94d3d07c9a1f0028a50bd1107427b973e3ba3756 Mon Sep 17 00:00:00 2001
+From: XC <3bdlios@gmail.com>
+Date: Fri, 11 Dec 2026 01:27:24 +0300
+Subject: [PATCH 02/30] XC: the frame input includes outside the Dreambox-only
+ block
+
+---
+ lib/dvb/decoder.cpp | 48 ++++++++++++++++++++++-----------------------
+ 1 file changed, 24 insertions(+), 24 deletions(-)
+
+diff --git a/lib/dvb/decoder.cpp b/lib/dvb/decoder.cpp
+index 8af65fc..c95580c 100644
+--- a/lib/dvb/decoder.cpp
++++ b/lib/dvb/decoder.cpp
+@@ -5,6 +5,30 @@
+ #include <lib/dvb/dvbapi_compat.h>
+ #include <lib/base/eerror.h>
+ #include <lib/dvb/decoder.h>
++#ifdef GTX_DVB_AV
++#include <amvideo.h>
++#include <lib/dvb/avsync_core.h>
++#include <lib/dvb/videoswdemux.h>
++#include <cstdlib>
++/* XC: small sysfs/proc helpers in place of CFile */
++static bool xcReadInt(int *value, const char *path, int base)
++{
++	FILE *f = fopen(path, "r");
++	if (!f)
++		return false;
++	char buf[32] = {0};
++	bool ok = fgets(buf, sizeof(buf), f) != nullptr;
++	fclose(f);
++	if (!ok)
++		return false;
++	char *end = nullptr;
++	long v = strtol(buf, &end, base);
++	if (end == buf)
++		return false;
++	*value = (int)v;
++	return true;
++}
++#endif
+ #include <lib/dvb/hdsjurnaldecodor.h>
+ #if HAVE_HISILICON
+ #include <lib/dvb/hdspazavideo.h>
+@@ -51,30 +75,6 @@
+ #include <chrono>
+ #include <thread>
+ #include <poll.h>
+-#ifdef GTX_DVB_AV
+-#include <amvideo.h>
+-#include <lib/dvb/avsync_core.h>
+-#include <lib/dvb/videoswdemux.h>
+-#include <cstdlib>
+-/* XC: small sysfs/proc helpers in place of CFile */
+-static bool xcReadInt(int *value, const char *path, int base)
+-{
+-	FILE *f = fopen(path, "r");
+-	if (!f)
+-		return false;
+-	char buf[32] = {0};
+-	bool ok = fgets(buf, sizeof(buf), f) != nullptr;
+-	fclose(f);
+-	if (!ok)
+-		return false;
+-	char *end = nullptr;
+-	long v = strtol(buf, &end, base);
+-	if (end == buf)
+-		return false;
+-	*value = (int)v;
+-	return true;
+-}
+-#endif
+ 
+ static void hdsInchideCadrul(int fd)
+ {
+-- 
+2.39.5
+
