@@ -1,0 +1,133 @@
+--- a/AddRemote/keyflow.py
++++ b/AddRemote/keyflow.py
+@@ -1,8 +1,11 @@
+ """Translate receive events into balanced Enigma2 make/repeat/long/break events."""
+ class KeyFlow:
+-    def __init__(self, emit, delay=0.45, rate=0.10, long_delay=0.8):
++    # IR repeats are generated locally (like the kernel's input autorepeat) while
++    # the remote keeps sending frames; they stop once no frame arrived for
++    # hold_gap, so releasing the button does not keep moving the cursor.
++    def __init__(self, emit, delay=0.25, rate=0.05, long_delay=0.8, hold_gap=0.15):
+         self.emit = emit
+-        self.delay, self.rate, self.long_delay = delay, rate, long_delay
++        self.delay, self.rate, self.long_delay, self.hold_gap = delay, rate, long_delay, hold_gap
+         self.held = None
+ 
+     def release(self):
+@@ -19,19 +22,33 @@
+             return
+         if value == 1 or not self.held or self.held['token'] != token:
+             self.release()
+-            self.held = dict(token=token, code=code, started=now, seen=now,
+-                             repeated=now, long=False, timeout=2.0 if token.startswith('bt:') else 0.28)
++            bt = token.startswith('bt:')
++            self.held = dict(token=token, code=code, started=now, seen=now, bt=bt,
++                             repeated=now, long=False, timeout=2.0 if bt else 0.28)
+             self.emit(code, 0)
+             return
+         held = self.held
+         held['seen'] = now
++        self.repeat(now)
++
++    def repeat(self, now):
++        held = self.held
+         if now-held['started'] >= self.long_delay and not held['long']:
+             held['long'] = True
+-            self.emit(code, 3)
+-        if self.held is held and now-held['started'] >= self.delay and now-held['repeated'] >= self.rate:
+-            held['repeated'] = now
+-            self.emit(code, 2)
++            self.emit(held['code'], 3)
++        if self.held is not held or now-held['started'] < self.delay:
++            return
++        if held['bt']:
++            if now-held['repeated'] >= 0.10:
++                held['repeated'] = now
++                self.emit(held['code'], 2)
++        elif now-held['seen'] <= self.hold_gap and now-held['repeated'] >= self.rate:
++            # keep the average period at rate even with a coarser poll timer
++            held['repeated'] = max(held['repeated'] + self.rate, now - self.rate)
++            self.emit(held['code'], 2)
+ 
+     def expire(self, now):
+         if self.held and now-self.held['seen'] > self.held['timeout']:
+             self.release()
++        elif self.held and not self.held['bt']:
++            self.repeat(now)
+--- a/AddRemote/plugin.py
++++ b/AddRemote/plugin.py
+@@ -1,6 +1,8 @@
+ # Copyright (c) 2026 فارس. See LICENSE.
+ import time
+ import glob
++import os
++import subprocess
+ from Plugins.Plugin import PluginDescriptor
+ from Screens.Screen import Screen
+ from Screens.MessageBox import MessageBox
+@@ -19,6 +21,9 @@
+ from .autoir import AutoReader, recover_protocols, raw_match
+ 
+ 
++XC_BOOTASSETS = '/usr/bin/xc-bootassets'
++
++
+ def timer(callback):
+     t = eTimer()
+     if hasattr(t, 'callback'):
+@@ -189,6 +194,7 @@
+             Store().save(self.data)
+             if runtime:
+                 runtime.reload()
++            self.boot_menu_sync()
+             self.message = 'تم الحفظ والتفعيل ✓' if self.data['active'] == self.profile['id'] else 'تم الحفظ — الملف غير مفعّل'
+             self.refresh()
+             return True
+@@ -347,12 +353,46 @@
+                 self.save(activate=False)
+             elif action == 'rename':
+                 self.rename_profile()
++            elif action == 'bootmenu':
++                self.boot_menu_remote()
+             else:
+                 if not self.profile['mappings'] or not self.profile['source']:
+                     self.info('Capture at least one button first; receiver detection is automatic.')
+                     return
+                 self.session.openWithCallback(self.activate, MessageBox, 'Activate this profile?\nSaved IR mappings run only while this profile is active. Native scancodes are verified and restored when disabled; receiver protocols are not changed. Native IR buttons already handled by Enigma2 are ignored. Bluetooth HID may duplicate native actions; verify first.', type=MessageBox.TYPE_YESNO, default=False)
+-        self.session.openWithCallback(chosen, ChoiceBox, title='Add Remote', list=[('Activate current profile', 'activate'), ('Disable all mappings', 'disable'), ('Rename profile', 'rename'), ('About', 'about')])
++        entries = [('Activate current profile', 'activate'), ('Disable all mappings', 'disable'), ('Rename profile', 'rename')]
++        if os.access(XC_BOOTASSETS, os.X_OK) and os.path.isfile('/run/xc-boot/xc/raw-kernel-v1'):
++            entries.append(('استخدامه في قائمة الإقلاع والريكفري', 'bootmenu'))
++        entries.append(('About', 'about'))
++        self.session.openWithCallback(chosen, ChoiceBox, title='Add Remote', list=entries)
++
++    def boot_menu_sync(self):
++        # XC: a profile with OK and the arrows also moves the XC boot menu and recovery, written when it is saved.
++        have = set(self.profile['mappings'].values())
++        if 'KEY_OK' in have and have & {'KEY_UP', 'KEY_DOWN', 'KEY_LEFT', 'KEY_RIGHT'} and os.access(XC_BOOTASSETS, os.X_OK) \
++                and os.path.isfile('/run/xc-boot/xc/raw-kernel-v1'):
++            subprocess.Popen([XC_BOOTASSETS, 'remotes', self.profile['id']], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
++                stderr=subprocess.DEVNULL, start_new_session=True)
++
++    def boot_menu_remote(self):
++        # XC: the keys UP, DOWN, LEFT, RIGHT, OK and EXIT of this profile also move the XC boot menu (from the start of
++        # the receiver) and the XC recovery; xc-bootassets writes them to the boot drive (xc/remotes.bin).
++        needed = ('KEY_UP', 'KEY_DOWN', 'KEY_LEFT', 'KEY_RIGHT', 'KEY_OK', 'KEY_EXIT')
++        have = set(self.profile['mappings'].values())
++        missing = [k[4:] for k in needed if k not in have and not (k == 'KEY_EXIT' and 'KEY_BACK' in have)]
++        if 'KEY_OK' not in have or not have & {'KEY_UP', 'KEY_DOWN', 'KEY_LEFT', 'KEY_RIGHT'}:
++            self.info('اربط أزرار الأسهم الأربعة وزر OK وزر Exit في هذا الملف أولًا.')
++            return
++        if not self.save(activate=False):
++            return
++        result = subprocess.run([XC_BOOTASSETS, 'remotes', self.profile['id']], capture_output=True, text=True)
++        if result.returncode:
++            self.info('تعذّر إضافة الريموت لقائمة الإقلاع:\n' + (result.stderr or result.stdout).strip())
++            return
++        text = 'تمت إضافة الريموت ✓\nقائمة الإقلاع والريكفري يتبعونه من التشغيل القادم.'
++        if missing:
++            text += '\nأزرار غير مربوطة: ' + ' '.join(missing)
++        self.info(text)
+ 
+     def rename_profile(self):
+         def renamed(name):

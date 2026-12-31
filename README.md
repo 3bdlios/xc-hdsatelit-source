@@ -16,6 +16,7 @@ The current beta image built from this source (2026-12-12) is `hdsatelit-0.8.0-x
 | `meta-local/` | the HD Satelit layer with the XC additions (recipes for the `xcyber` machine) |
 | `patches/meta-local.diff` | the XC additions to the layer, against the published `meta-local/` |
 | `meta-xc-gtx/` | the board support layer of the XCONN X-CYBER: machine `xcyber`, kernel, drivers, boot tools |
+| `addremote/` | the Add Remote plugin (MIT): teaches the receiver any infrared remote |
 | `skin/` | the HDSatelit skin, unchanged |
 | `conf/` | `local.conf` and `bblayers.conf` of the build (local paths replaced by `/path/to/...`) |
 | `tools/xc-hds-feed.py` | publishes the beta feed in the Software update layout with a signed `stare.json` |
